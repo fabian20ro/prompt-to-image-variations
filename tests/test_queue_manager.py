@@ -151,11 +151,17 @@ class TestQueueManager:
 
         qm.complete_task(task.id, {"generated": 5})
 
-        # Exactly one event: the task_completed notification carrying the outcome.
-        assert len(events) == 1
+        # Two events: task_completed carrying the outcome, then queue_updated
+        # carrying fresh counts with current=None.
+        assert len(events) == 2
         assert events[0][0] == "task_completed"
         assert events[0][1]["task_id"] == task.id
         assert events[0][1]["result"] == {"generated": 5}
+        assert events[1][0] == "queue_updated"
+        assert events[1][1]["pending_count"] == 0
+        assert events[1][1]["completed_count"] == 1
+        assert events[1][1]["current"] is None
+        assert set(events[1][1]) == {"pending_count", "completed_count", "current"}
 
     def test_fail_task_emits_task_failed_event(self, queue_path):
         """fail_task should emit a task_failed event carrying the task id and error text."""
@@ -174,12 +180,17 @@ class TestQueueManager:
 
         qm.fail_task(task.id, "Something went wrong")
 
-        # Exactly one event: the task_failed notification carrying the error
-        # reason that the UI renders after the SSE task_failed event.
-        assert len(events) == 1
+        # Two events: task_failed carrying the error, then queue_updated
+        # carrying fresh counts with current=None.
+        assert len(events) == 2
         assert events[0][0] == "task_failed"
         assert events[0][1]["task_id"] == task.id
         assert events[0][1]["error"] == "Something went wrong"
+        assert events[1][0] == "queue_updated"
+        assert events[1][1]["pending_count"] == 0
+        assert events[1][1]["completed_count"] == 1
+        assert events[1][1]["current"] is None
+        assert set(events[1][1]) == {"pending_count", "completed_count", "current"}
 
     def test_complete_task_caps_completed_history(self, queue_path):
         """The completed history should retain only the newest 50 tasks, newest first."""
@@ -370,8 +381,9 @@ class TestQueueManager:
         # Complete task
         qm.complete_task(task.id, {"result": "ok"})
 
-        assert len(events) == 3
+        assert len(events) == 4
         assert events[2][0] == "task_completed"
+        assert events[3][0] == "queue_updated"
 
     def test_listener_exception_does_not_block_other_listeners(self, queue_path):
         """A failing listener should not prevent other listeners from receiving events."""
