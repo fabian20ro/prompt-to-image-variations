@@ -560,3 +560,15 @@ Switched LM Studio default to thinkingmachines/inkling-2-mini; Qwen-Image Turbo 
 ### [2026-12-17] Prepared combined queue and Turbo migration PR
 
 Integrated origin/master at 1bc3cee, preserved both worker progress tests, adapted new provenance tests and restored initial progress width for gallery updates. Isolated suite: 1210 passed; 24 browser checks passed separately. Inkling caption instructions align with the Turbo examples; no comparative visual benchmark.
+
+### [2026-12-18] Local Inkling / Qwen-Image 2.1 Turbo Q4 caption comparison
+
+Froze three uncached Inkling 2 Mini expansions (Tracery seed 2026), unloaded LM Studio, then rendered brief/current/manual at seeds 42 and 137. Verified 19 PNGs and sidecars including one deletion-only control; second control skipped when Nemotron loaded. Local report: generated/verification/turbo-ab/index.html. Dusk cues helped both portraits; all six titles correct. Both Inkling cylinders tapered; removing only the taper clause restored seed 42. No production changes.
+
+### [2026-12-18] Applied caption findings to Inkling
+
+Protected defining geometry, added visible lighting/material cues and single-sentence headline guidance, separated example typography and framing. 29 offline template and expansion checks passed. No inference or benchmark rerun.
+
+### [2026-12-18] Inkling prompt follow-up
+
+Prepared a separate prompt-only follow-up with benchmark notes on the open Turbo migration branch (#95). Generated images remain local.

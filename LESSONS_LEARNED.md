@@ -92,6 +92,8 @@ move it to the Archive section at the bottom with a date and reason.
 
 ---
 
+**[2026-12-18] Turbo caption comparisons** — Freeze the expanded caption, not just the image seed. Test one conflicting clause at a time: deleting only “and slightly tapering toward the top” restored the requested cylinder at seed 42. A full rewrite alone cannot isolate the cause.
+
 ## Archive
 
 **[2026-05-14] Archived 2026-06-20** Surface shared quantize behavior in docs/help — Obsolete after the ERNIE-only migration removed public quantization controls and fixed ERNIE q4 plus SeedVR2 q8 internally.
