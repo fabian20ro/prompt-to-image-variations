@@ -27,8 +27,12 @@ def renderer(monkeypatch, tmp_path):
             "metadata": {"quantization_level": "4"},
             "weight_map": {"weight": "weights.safetensors"},
         }))
-    for name in ("tokenizer_config.json", "tokenizer.json"):
-        (checkpoint / "text_encoder" / name).write_text("{}")
+    (checkpoint / "model_index.json").write_text(json.dumps({
+        "_class_name": "QwenImage21Pipeline", "sample_sigmas": [1.0] * 8,
+    }))
+    (checkpoint / "processor").mkdir()
+    for name in ("tokenizer_config.json", "tokenizer.json", "chat_template.jinja"):
+        (checkpoint / "processor" / name).write_text("{}")
     monkeypatch.setattr(settings, "image_generation", replace(settings.image_generation,
                        model_path=checkpoint, default_width=256, default_height=256))
     class RenderCalls(list):
@@ -38,7 +42,7 @@ def renderer(monkeypatch, tmp_path):
     model_loads = []
     class Embedding:
         pass
-    class Flux:
+    class Qwen:
         def __init__(self, **kwargs):
             self.kwargs = kwargs
             self.prompt_cache = {}
@@ -54,8 +58,8 @@ def renderer(monkeypatch, tmp_path):
     calls.model_loads = model_loads
     monkeypatch.setitem(sys.modules, "mlx.core", SimpleNamespace(clear_cache=lambda: None))
     monkeypatch.setitem(sys.modules, "mflux.models.common.config", SimpleNamespace(
-        ModelConfig=SimpleNamespace(flux3_image_klein=lambda: "distilled")))
-    monkeypatch.setitem(sys.modules, "mflux.models.flux3.variants", SimpleNamespace(Flux3Klein=Flux))
+        ModelConfig=SimpleNamespace(qwen_image_21_turbo=lambda: "turbo")))
+    monkeypatch.setitem(sys.modules, "mflux.models.qwen21.variants.txt2img.qwen_image_21", SimpleNamespace(QwenImage21=Qwen))
     monkeypatch.setattr("shutil.which", lambda _: "/fake/lms")
     process = Mock(return_value=SimpleNamespace(returncode=0))
     monkeypatch.setattr("subprocess.run", process)
@@ -67,7 +71,7 @@ def renderer(monkeypatch, tmp_path):
 def test_generate_image_requires_provisioned_checkpoint(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "image_generation", replace(
         settings.image_generation, model_path=tmp_path / "missing"))
-    with pytest.raises(FileNotFoundError, match="FLUX 3 q4 model not found"):
+    with pytest.raises(FileNotFoundError, match="Qwen-Image 2.1 Turbo q4 model not found"):
         generate_image("Photograph of a cup", tmp_path / "image.png")
 
 
@@ -98,7 +102,7 @@ def test_generate_image_uses_settings_defaults_and_creates_parent(renderer, tmp_
 def test_generate_image_uses_fixed_sampling_and_explicit_seed(renderer, tmp_path):
     calls, process = renderer
     output = generate_image("Cup", tmp_path / "image.png", seed=9876, width=512, height=768)
-    assert calls == [{"prompt": "Cup", "seed": 9876, "num_inference_steps": 16, "width": 512, "height": 768}]
+    assert calls == [{"prompt": "Cup", "seed": 9876, "num_inference_steps": 8, "guidance": 1.0, "width": 512, "height": 768}]
     assert json.loads(output.with_suffix(".generation.json").read_text())["seed"] == 9876
     assert process.call_args.args[0][-2:] == ["unload", "--all"]
 
@@ -118,6 +122,24 @@ def test_distinct_prompts_release_old_embeddings_without_reloading_weights(rende
         generate_image(prompt, tmp_path / f"image-{index}.png", seed=42)
         assert set(calls.embeddings) == {prompt}
     assert len(calls.model_loads) == 1
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_turbo_restores_mlx_cache_limit_after_render(renderer, tmp_path, monkeypatch, fail):
+    limits = []
+    def set_limit(limit):
+        previous = limits[-1] if limits else 8 * 1024**3
+        limits.append(limit)
+        return previous
+    monkeypatch.setattr(sys.modules["mlx.core"], "set_cache_limit", set_limit, raising=False)
+    target = tmp_path / "example.png"
+    if fail:
+        target.mkdir()
+        with pytest.raises(IsADirectoryError):
+            generate_image("A cup", target)
+    else:
+        generate_image("A cup", target)
+    assert limits == [1024**3, 8 * 1024**3]
 
 
 def test_failed_save_releases_prompt_embeddings_and_preserves_error(renderer, tmp_path):

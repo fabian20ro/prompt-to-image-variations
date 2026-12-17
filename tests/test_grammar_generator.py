@@ -179,7 +179,7 @@ class TestGrammarTools(unittest.TestCase):
 
     def test_hash_prompt_binds_schema_version(self):
         # The grammar cache key must include the schema version so that when
-        # PROMPT_SCHEMA_VERSION changes (e.g. from "flux3-caption-v1" to a future v3),
+        # PROMPT_SCHEMA_VERSION changes (e.g. from "qwen-image-2.1-turbo-caption-v1" to a future v3),
         # stale grammars are not reused across schemas — preserving correctness
         # of the entire generation pipeline on cache hit.
         prompt = "a cat"
@@ -207,7 +207,7 @@ class TestGrammarTools(unittest.TestCase):
         result = get_system_prompt()
         self.assertEqual(result, "system prompt content")
 
-    @patch("grammar_generator.get_system_prompt", return_value="FLUX instructions")
+    @patch("grammar_generator.get_system_prompt", return_value="Qwen-Image instructions")
     @patch("grammar_generator.requests.get")
     @patch("grammar_generator.requests.post")
     def test_generate_grammar_uses_native_chat_without_reasoning(
@@ -216,8 +216,8 @@ class TestGrammarTools(unittest.TestCase):
         mock_get.return_value.json.return_value = {
             "models": [
                 {
-                    "key": "qwen3.8-27b-splash",
-                    "loaded_instances": [{"id": "qwen3.8-27b-splash"}],
+                    "key": "thinkingmachines/inkling-2-mini",
+                    "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}],
                 }
             ]
         }
@@ -241,9 +241,9 @@ class TestGrammarTools(unittest.TestCase):
         mock_post.assert_called_once_with(
             "http://localhost:1234/api/v1/chat",
             json={
-                "model": "qwen3.8-27b-splash",
+                "model": "thinkingmachines/inkling-2-mini",
                 "input": "TARGET CANVAS: 864:1152\na cat",
-                "system_prompt": "FLUX instructions",
+                "system_prompt": "Qwen-Image instructions",
                 "temperature": 0.7,
                 "max_output_tokens": 4096,
                 "reasoning": "off",
@@ -260,7 +260,7 @@ class TestGrammarTools(unittest.TestCase):
     def test_ensure_lm_model_loaded_waits_for_native_load(self, mock_post, mock_get):
         mock_get.return_value.json.return_value = {
             "models": [
-                {"key": "qwen3.8-27b-splash", "loaded_instances": []}
+                {"key": "thinkingmachines/inkling-2-mini", "loaded_instances": []}
             ]
         }
         mock_post.return_value.json.return_value = {"status": "loaded"}
@@ -269,7 +269,7 @@ class TestGrammarTools(unittest.TestCase):
 
         mock_post.assert_called_once_with(
             "http://localhost:1234/api/v1/models/load",
-            json={"model": "qwen3.8-27b-splash", "context_length": 8192},
+            json={"model": "thinkingmachines/inkling-2-mini", "context_length": 8192},
             timeout=180.0,
         )
         mock_post.return_value.raise_for_status.assert_called_once_with()
@@ -284,7 +284,7 @@ class TestGrammarTools(unittest.TestCase):
 
         mock_get.return_value.json.return_value = {
             "models": [
-                {"key": "qwen3.8-27b-splash", "loaded_instances": []}
+                {"key": "thinkingmachines/inkling-2-mini", "loaded_instances": []}
             ]
         }
         failed = MagicMock()
@@ -321,7 +321,7 @@ class TestGrammarTools(unittest.TestCase):
         mock_post.assert_not_called()
         mock_sleep.assert_not_called()
 
-    @patch("grammar_generator.get_system_prompt", return_value="FLUX instructions")
+    @patch("grammar_generator.get_system_prompt", return_value="Qwen-Image instructions")
     @patch("grammar_generator.requests.get")
     @patch("grammar_generator.requests.post")
     @patch("grammar_generator.cache_grammar")
@@ -335,8 +335,8 @@ class TestGrammarTools(unittest.TestCase):
         mock_get.return_value.json.return_value = {
             "models": [
                 {
-                    "key": "qwen3.8-27b-splash",
-                    "loaded_instances": [{"id": "qwen3.8-27b-splash"}],
+                    "key": "thinkingmachines/inkling-2-mini",
+                    "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}],
                 }
             ]
         }
@@ -354,7 +354,7 @@ class TestGrammarTools(unittest.TestCase):
         mock_cache.assert_not_called()
         mock_get_cached.assert_called_once()
 
-    @patch("grammar_generator.get_system_prompt", return_value="FLUX instructions")
+    @patch("grammar_generator.get_system_prompt", return_value="Qwen-Image instructions")
     @patch("grammar_generator.requests.get")
     @patch("grammar_generator.requests.post")
     @patch("grammar_generator.cache_grammar")
@@ -369,8 +369,8 @@ class TestGrammarTools(unittest.TestCase):
         mock_get.return_value.json.return_value = {
             "models": [
                 {
-                    "key": "qwen3.8-27b-splash",
-                    "loaded_instances": [{"id": "qwen3.8-27b-splash"}],
+                    "key": "thinkingmachines/inkling-2-mini",
+                    "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}],
                 }
             ]
         }
@@ -397,28 +397,28 @@ class TestGrammarTools(unittest.TestCase):
 class TestEmptyPromptGuard(unittest.TestCase):
     """Tests for rejecting empty/whitespace-only prompts at the entry point."""
 
-    @patch("grammar_generator.get_system_prompt", return_value="FLUX instructions")
+    @patch("grammar_generator.get_system_prompt", return_value="Qwen-Image instructions")
     @patch("grammar_generator.requests.post")
     @patch("grammar_generator.requests.get")
     def test_generate_grammar_rejects_empty_string(self, mock_get, mock_post, _mock_prompt):
         with self.assertRaises(ValueError, msg="empty prompt must raise ValueError"):
             generate_grammar("")
 
-    @patch("grammar_generator.get_system_prompt", return_value="FLUX instructions")
+    @patch("grammar_generator.get_system_prompt", return_value="Qwen-Image instructions")
     @patch("grammar_generator.requests.post")
     @patch("grammar_generator.requests.get")
     def test_generate_grammar_rejects_whitespace_only(self, mock_get, mock_post, _mock_prompt):
         with self.assertRaises(ValueError):
             generate_grammar("   \t\n  ")
 
-    @patch("grammar_generator.get_system_prompt", return_value="FLUX instructions")
+    @patch("grammar_generator.get_system_prompt", return_value="Qwen-Image instructions")
     @patch("grammar_generator.requests.post")
     @patch("grammar_generator.requests.get")
     def test_generate_grammar_passes_nonempty_prompt(self, mock_get, mock_post, _mock_prompt):
         # Sanity: a real prompt still reaches the cache-hit path (returns cached grammar).
         mock_get.return_value.json.return_value = {
             "models": [
-                {"key": "qwen3.8-27b-splash", "loaded_instances": [{"id": "x"}]}
+                {"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "x"}]}
             ]
         }
         # Pre-populate cache so generate_grammar returns the cached result without calling LM Studio.
@@ -499,7 +499,7 @@ class TestApiRoot(unittest.TestCase):
 class TestEmptyPromptGuardMessages(unittest.TestCase):
     """Tests for exact error messages from empty/whitespace prompt rejection."""
 
-    @patch("grammar_generator.get_system_prompt", return_value="FLUX instructions")
+    @patch("grammar_generator.get_system_prompt", return_value="Qwen-Image instructions")
     @patch("grammar_generator.requests.post")
     @patch("grammar_generator.requests.get")
     def test_generate_grammar_rejects_empty_string_with_exact_message(
@@ -510,7 +510,7 @@ class TestEmptyPromptGuardMessages(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"^User prompt must not be empty$"):
             generate_grammar("")
 
-    @patch("grammar_generator.get_system_prompt", return_value="FLUX instructions")
+    @patch("grammar_generator.get_system_prompt", return_value="Qwen-Image instructions")
     @patch("grammar_generator.requests.post")
     @patch("grammar_generator.requests.get")
     def test_generate_grammar_rejects_whitespace_with_exact_message(
@@ -632,7 +632,7 @@ class TestCacheFileNaming(unittest.TestCase):
                 self.assertEqual(metadata["user_prompt"], user_prompt)
                 self.assertEqual(type(metadata["created_at"]), str)
                 self.assertIn("prompt_schema", metadata)
-                self.assertEqual(metadata["prompt_schema"], "flux3-caption-v1")
+                self.assertEqual(metadata["prompt_schema"], "qwen-image-2.1-turbo-caption-v1")
                 self.assertIn("lm_model", metadata)
 
 

@@ -137,6 +137,10 @@ class QueueManager:
             task_id: ID of the task to update
             progress: Progress information
         """
+        # Heartbeats prove child liveness, not completed work. Never persist
+        # their placeholder 0/0 over image progress or broadcast a UI reset.
+        if progress.stage == "heartbeat":
+            return
         with self._lock:
             state = self._state
 
@@ -288,13 +292,13 @@ class QueueManager:
             return count
 
     def get_state(self) -> QueueState:
-        """Get the current queue state.
+        """Get a detached snapshot of the current queue state.
 
         Returns:
             Current queue state
         """
         with self._lock:
-            return self._state
+            return self._state.model_copy(deep=True)
 
     def get_current_task_pid(self) -> int | None:
         """Get the PID of the currently running task.

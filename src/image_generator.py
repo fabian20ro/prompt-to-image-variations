@@ -1,10 +1,11 @@
-"""Local distilled FLUX 3 Image Klein q4 generation."""
+"""Local distilled Qwen-Image 2.1 Turbo q4 generation."""
 
 import gc
 import json
 import logging
 import random
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from importlib import metadata
 
@@ -14,9 +15,9 @@ from lm_studio import unload_all_models
 
 logger = logging.getLogger(__name__)
 
-MODEL_NAME = "flux3-image-klein"
-INFERENCE_STEPS = 16
-GUIDANCE = None
+MODEL_NAME = "qwen-image-2.1-turbo"
+INFERENCE_STEPS = 8
+GUIDANCE = 1.0
 QUANTIZATION = 4
 
 _model_cache: dict[Path, object] = {}
@@ -33,7 +34,7 @@ def generation_settings() -> dict:
     source = json.loads(provenance.read_text()) if provenance.is_file() else {}
     return {
         "model": MODEL_NAME, "steps": INFERENCE_STEPS, "guidance": GUIDANCE,
-        "quantize": QUANTIZATION, "variant": "distilled-noCFG",
+        "quantize": QUANTIZATION, "variant": "turbo",
         "checkpoint": str(path), "mflux_version": mflux_version,
         "source_revision": source.get("source_revision"),
     }
@@ -50,8 +51,12 @@ def validate_checkpoint() -> Path:
     """Fail before MLX import when the saved local q4 checkpoint is incomplete."""
     path = settings.image_generation.model_path.expanduser()
     if not path.is_dir():
-        raise FileNotFoundError(f"FLUX 3 q4 model not found: {path}. Provision with mflux-save.")
+        raise FileNotFoundError(f"Qwen-Image 2.1 Turbo q4 model not found: {path}. Download mflux-community/qwen-image-2-1-turbo-mflux-q4.")
     try:
+        model_index = json.loads((path / "model_index.json").read_text())
+        if (model_index.get("_class_name") != "QwenImage21Pipeline"
+                or len(model_index.get("sample_sigmas", [])) != INFERENCE_STEPS):
+            raise ValueError("Expected Qwen-Image 2.1 Turbo schedule")
         for component in ("transformer", "text_encoder", "vae"):
             directory = path / component
             index = json.loads((directory / "model.safetensors.index.json").read_text())
@@ -61,15 +66,11 @@ def validate_checkpoint() -> Path:
                 file = (directory / shard).resolve()
                 if not file.is_relative_to(path.resolve()) or not file.is_file() or not file.stat().st_size:
                     raise ValueError(f"Missing shard {file}")
-        if not (path / "text_encoder" / "tokenizer_config.json").is_file():
-            raise ValueError("Missing tokenizer configuration")
-        tokenizer = path / "text_encoder"
-        if not (tokenizer / "tokenizer.json").is_file() and not all(
-            (tokenizer / name).is_file() for name in ("vocab.json", "merges.txt")
-        ):
-            raise ValueError("Missing tokenizer data")
+        for name in ("tokenizer_config.json", "tokenizer.json", "chat_template.jinja"):
+            if not (path / "processor" / name).is_file():
+                raise ValueError(f"Missing processor/{name}")
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f"Invalid FLUX 3 q4 checkpoint at {path}: {exc}") from exc
+        raise ValueError(f"Invalid Qwen-Image 2.1 Turbo q4 checkpoint at {path}: {exc}") from exc
     return path
 
 
@@ -82,30 +83,44 @@ def clear_model_cache() -> None:
 
 
 def _get_model():
-    """Load the fixed local FLUX 3 q4 model."""
+    """Load the fixed local Qwen-Image 2.1 Turbo q4 model."""
     model_path = validate_checkpoint()
     if model_path in _model_cache:
         return _model_cache[model_path]
 
-    logger.info("Loading FLUX 3 Image Klein q4 from %s", model_path)
+    logger.info("Loading Qwen-Image 2.1 Turbo q4 from %s", model_path)
 
     try:
         from mflux.models.common.config import ModelConfig
-        from mflux.models.flux3.variants import Flux3Klein
+        from mflux.models.qwen21.variants.txt2img.qwen_image_21 import QwenImage21
     except ImportError as exc:
         raise ImportError(
-            "mflux 0.24.0 is required for FLUX 3 image generation. "
+            "mflux 0.24.0 is required for Qwen-Image 2.1 Turbo image generation. "
             "Install with: uv sync --extra images"
         ) from exc
 
-    instance = Flux3Klein(
-        model_config=ModelConfig.flux3_image_klein(),
+    instance = QwenImage21(
+        model_config=ModelConfig.qwen_image_21_turbo(),
         model_path=str(model_path),
         quantize=None,
     )
 
     _model_cache[model_path] = instance
     return instance
+
+
+@contextmanager
+def _render_cache_limit():
+    """Bound reusable MLX buffers during Turbo inference, not active weights."""
+    mx = sys.modules.get("mlx.core")
+    if not hasattr(mx, "set_cache_limit"):
+        yield
+        return
+    previous = mx.set_cache_limit(1024**3)
+    try:
+        yield
+    finally:
+        mx.set_cache_limit(previous)
 
 
 def generate_image(
@@ -115,7 +130,7 @@ def generate_image(
     width: int | None = None,
     height: int | None = None,
 ) -> Path:
-    """Generate one image with fixed distilled FLUX 3 q4 settings."""
+    """Generate one image with fixed distilled Qwen-Image 2.1 Turbo q4 settings."""
     width = width if width is not None else settings.image_generation.default_width
     height = height if height is not None else settings.image_generation.default_height
     validate_dimensions(width, height)
@@ -143,12 +158,13 @@ def generate_image(
         gc.collect()
         if mx := sys.modules.get("mlx.core"):
             mx.clear_cache()
-    with image_memory("generate", output_path):
+    with _render_cache_limit(), image_memory("generate", output_path):
         try:
             image = model.generate_image(
                 seed=seed,
                 prompt=prompt,
                 num_inference_steps=INFERENCE_STEPS,
+                guidance=GUIDANCE,
                 height=height,
                 width=width,
             )

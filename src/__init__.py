@@ -1,1 +1,1 @@
-"""FLUX 3 Image Klein prompt generator using local LLM-powered Tracery grammars."""
+"""Qwen-Image 2.1 Turbo prompt generator using local LLM-powered Tracery grammars."""

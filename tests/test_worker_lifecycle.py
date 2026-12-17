@@ -127,6 +127,35 @@ async def test_default_worker_does_not_kill_long_healthy_batch(queued_worker, mo
 
 
 @pytest.mark.asyncio
+async def test_heartbeat_preserves_meaningful_progress_in_live_and_reloaded_queue(queued_worker):
+    queue, worker, child = queued_worker
+    queue.add_task(TaskType.GENERATE_ALL_IMAGES, {"run_id": "sample"})
+    observed = []
+
+    def observe(event, data):
+        if event == "image_ready":
+            observed.append(queue.get_state().current_task.progress.model_dump())
+            reloaded = QueueManager(queue.queue_path)
+            observed.append(reloaded.get_state().current_task.progress.model_dump())
+
+    queue.add_listener(observe)
+    child.stdout.feed_data(
+        b'{"type":"progress","stage":"generating_images","current":4,"total":50,"message":"Rendering image 4"}\n'
+        b'{"type":"progress","stage":"heartbeat","current":0,"total":0,"message":"Still working"}\n'
+        b'{"type":"image_ready","run_id":"sample","path":"image.png"}\n'
+    )
+    child.result(image_count=1)
+    try:
+        await run_until_terminal(queue, worker)
+    finally:
+        queue.remove_listener(observe)
+    assert observed == [{
+        "stage": "generating_images", "current": 4, "total": 50,
+        "message": "Rendering image 4",
+    }] * 2
+
+
+@pytest.mark.asyncio
 async def test_deadline_force_kills_child_that_ignores_termination(queued_worker, monkeypatch):
     queue, worker, child = queued_worker
     task = queue.add_task(TaskType.GENERATE_ALL_IMAGES, {})

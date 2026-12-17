@@ -79,12 +79,7 @@ async def get_status():
     qm = get_queue_manager()
     state = qm.get_state()
 
-    return StatusResponse(
-        queue_length=len(state.pending) + (1 if state.current_task else 0),
-        current_task=state.current_task,
-        pending_count=len(state.pending),
-        completed_count=len(state.completed),
-    )
+    return StatusResponse.from_state(state)
 
 
 @router.get("/api/events")
@@ -123,12 +118,7 @@ async def sse_events(request: Request):
             state = qm.get_state()
             yield {
                 "event": "status",
-                "data": json.dumps({
-                    "pending_count": len(state.pending),
-                    "completed_count": len(state.completed),
-                    "queue_length": len(state.pending) + (1 if state.current_task else 0),
-                    "current": state.current_task.model_dump(mode='json') if state.current_task else None,
-                }),
+                "data": StatusResponse.from_state(state).model_dump_json(),
             }
 
             while True:

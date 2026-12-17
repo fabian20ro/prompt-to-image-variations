@@ -366,19 +366,13 @@ def _build_interactive_js() -> str:
     log_js = LogPanel.js()
     sse_js = SSEClient.js()
     notify_js = Notifications.js()
+    queue_js = QueueStatusBar.js()
 
     return f'''
 <script>
 document.addEventListener('DOMContentLoaded', function() {{
   const form = document.getElementById('generate-form');
   const grammarForm = document.getElementById('generate-from-grammar-form');
-  const queueStatus = document.getElementById('queue-status');
-  const queueText = document.getElementById('queue-text');
-  const progressContainer = document.getElementById('progress-container');
-  const progressFill = document.getElementById('progress-fill');
-  const progressText = document.getElementById('progress-text');
-  const btnKill = document.getElementById('btn-kill');
-  const btnClear = document.getElementById('btn-clear');
   const logPanel = document.getElementById('log-panel');
   const submitBtn = form ? form.querySelector('button[type="submit"]') : null;
   const grammarSubmitBtn = grammarForm ? grammarForm.querySelector('button[type="submit"]') : null;
@@ -395,6 +389,7 @@ document.addEventListener('DOMContentLoaded', function() {{
 
   // Shared SSE connection logic
 {sse_js}
+{queue_js}
 
   async function withButtonBusy(btn, busyText, fn) {{
     if (!btn) return fn();
@@ -431,63 +426,7 @@ document.addEventListener('DOMContentLoaded', function() {{
     const es = connectSSE();
     if (!es) return;
 
-    es.addEventListener('status', (e) => {{
-      const data = JSON.parse(e.data);
-      updateStatus(data);
-    }});
-
-    es.addEventListener('queue_updated', (e) => {{
-      const data = JSON.parse(e.data);
-      updateStatus(data);
-    }});
-
-    es.addEventListener('queue_cleared', (_e) => {{
-      btnClear.classList.add('hidden');
-      queueStatus.classList.add('hidden');
-      showToast('Queue cleared', 'success');
-    }});
-
-    es.addEventListener('task_started', (e) => {{
-      const task = JSON.parse(e.data);
-      queueText.textContent = `Running: ${{task.type}}`;
-      btnKill.classList.remove('hidden');
-      progressContainer.classList.remove('hidden');
-      queueStatus.classList.remove('hidden');
-    }});
-
-    es.addEventListener('task_progress', (e) => {{
-      const data = JSON.parse(e.data);
-      const pct = data.total > 0 ? Math.round((data.current / data.total) * 100) : 0;
-      progressFill.style.width = pct + '%';
-      progressText.textContent = `${{data.current}}/${{data.total}}`;
-      if (data.message) {{
-        queueText.textContent = data.message;
-      }}
-    }});
-
-    es.addEventListener('task_completed', (e) => {{
-      const data = JSON.parse(e.data);
-      queueText.textContent = 'Completed';
-      btnKill.classList.add('hidden');
-      progressContainer.classList.add('hidden');
-      // Reload to show new gallery
-      if (data.result && data.result.run_id) {{
-        setTimeout(() => location.reload(), 1000);
-      }}
-    }});
-
-    es.addEventListener('task_failed', (e) => {{
-      const data = JSON.parse(e.data);
-      queueText.textContent = 'Failed: ' + (data.error || 'Unknown error');
-      btnKill.classList.add('hidden');
-      progressContainer.classList.add('hidden');
-    }});
-
-    es.addEventListener('task_cancelled', (e) => {{
-      queueText.textContent = 'Cancelled';
-      btnKill.classList.add('hidden');
-      progressContainer.classList.add('hidden');
-    }});
+    initQueuePanel(es);
 
     es.addEventListener('task_log', (e) => {{
       const data = JSON.parse(e.data);
@@ -497,32 +436,6 @@ document.addEventListener('DOMContentLoaded', function() {{
         logPanel.open = true;
       }}
     }});
-  }}
-
-  function updateStatus(data) {{
-    const pending = data.pending_count || 0;
-    const current = data.current;
-
-    if (current) {{
-      queueStatus.classList.remove('hidden');
-      btnKill.classList.remove('hidden');
-      progressContainer.classList.remove('hidden');
-      queueText.textContent = current.progress?.message || `Running: ${{current.type}}`;
-
-      if (current.progress && current.progress.total > 0) {{
-        const pct = Math.round((current.progress.current / current.progress.total) * 100);
-        progressFill.style.width = pct + '%';
-        progressText.textContent = `${{current.progress.current}}/${{current.progress.total}}`;
-      }}
-    }} else if (pending > 0) {{
-      queueStatus.classList.remove('hidden');
-      queueText.textContent = `${{pending}} task(s) pending`;
-      btnClear.classList.remove('hidden');
-      btnKill.classList.add('hidden');
-      progressContainer.classList.add('hidden');
-    }} else {{
-      queueStatus.classList.add('hidden');
-    }}
   }}
 
   // Form submission
@@ -546,17 +459,12 @@ document.addEventListener('DOMContentLoaded', function() {{
       enhance_tiled_vae: form.querySelector('#enhance_tiled_vae')?.checked ?? false,
     }};
 
-    // Show status immediately
-    queueStatus.classList.remove('hidden');
-    queueText.textContent = 'Submitting...';
     await withButtonBusy(submitBtn, 'Submitting...', async () => {{
       try {{
         const result = await postJson('/api/generate', data);
-        queueText.textContent = result.message;
         showToast(result.message || 'Generation queued', 'success');
       }} catch (err) {{
         showToast('Error: ' + err.message, 'error', 4200);
-        queueStatus.classList.add('hidden');
       }}
     }});
   }});
@@ -587,42 +495,12 @@ document.addEventListener('DOMContentLoaded', function() {{
       seed: formData.get('seed') ? parseInt(formData.get('seed')) : null,
     }};
 
-    queueStatus.classList.remove('hidden');
-    queueText.textContent = 'Submitting grammar...';
     await withButtonBusy(grammarSubmitBtn, 'Submitting...', async () => {{
       try {{
         const result = await postJson('/api/generate-from-grammar', data);
-        queueText.textContent = result.message;
         showToast(result.message || 'Grammar gallery queued', 'success');
       }} catch (err) {{
         showToast('Error: ' + err.message, 'error', 4200);
-        queueStatus.classList.add('hidden');
-      }}
-    }});
-  }});
-
-  // Kill button
-  btnKill.addEventListener('click', async () => {{
-    await withButtonBusy(btnKill, 'Killing...', async () => {{
-      try {{
-        await fetch('/api/worker/kill', {{method: 'POST'}});
-        showToast('Kill signal sent', 'success');
-      }} catch (err) {{
-        showToast('Kill failed: ' + err.message, 'error', 4200);
-      }}
-    }});
-  }});
-
-  // Clear queue button
-  btnClear.addEventListener('click', async () => {{
-    await withButtonBusy(btnClear, 'Clearing...', async () => {{
-      try {{
-        await fetch('/api/queue/clear', {{method: 'POST'}});
-        btnClear.classList.add('hidden');
-        queueStatus.classList.add('hidden');
-        showToast('Queue clear requested', 'success');
-      }} catch (err) {{
-        showToast('Clear failed: ' + err.message, 'error', 4200);
       }}
     }});
   }});
@@ -672,7 +550,6 @@ def _build_interactive_styles() -> str:
         QueueStatusBar.css() +
         '''
     /* Adjust container padding for status bar */
-    body { padding-bottom: 80px; }
 ''' +
         LogPanel.css() +
         IndexStyles.css()
@@ -850,6 +727,7 @@ def _build_index_html(
 <head>
   <title>Image Prompt Generator - Gallery Index</title>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     body {{ font-family: system-ui; padding: 20px; background: #1a1a1a; color: #fff; margin: 0; }}
     .container {{ max-width: 1400px; margin: 0 auto; }}

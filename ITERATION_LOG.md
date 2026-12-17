@@ -524,3 +524,35 @@ raw metadata before producer defaults can erase the distinction between absent a
 **Outcome:** Recommend visibility-first v1 with existing stop-current/clear-waiting controls; defer per-job removal, reorder, pause/retry and history until needed. Plan includes API/real-queue and emitted-JS behavioral tests, keyboard/mobile/reconnect QA using synthetic data, and no model loads or live queue mutations. No runtime/UI code changed; documentation whitespace check passed.
 **Surprise:** Current reconnect code recreates EventSource without restoring page-registered listeners, and clear-queue handlers hide active status. These are source-inspection findings to lock down with regressions during implementation, not claimed runtime reproductions.
 **Promoted to Lessons Learned:** No; no new behavior implemented or hardware verification performed.
+
+
+### [2026-11-08] Implemented shared expandable queue with seam-confirmed TDD
+
+**Context:** User approved the recommended expandable queue UI and Matt Pocock TDD; confirmed public queue/status/SSE, generated index/gallery browser interactions, and worker lifecycle seams. No publication requested in this iteration.
+**What happened:** Created `codex/expandable-queue-panel`; implemented compact allowlisted REST/SSE snapshots, detached locked queue state, and heartbeat-safe persisted progress. Replaced duplicate page status handlers/footers with one keyboard-accessible bottom disclosure: current job, FIFO waiting jobs, preview/gallery links, requested settings, independent Stop current/Clear waiting jobs, explicit unavailable/retry/reconnecting states. Stable rows preserve expansion/focus; lost-row focus returns to the main disclosure. Completion uses gallery links and explicit refresh instead of automatic reloads; deletion never links to the removed gallery. Added viewport metadata and removed conflicting legacy footer styles.
+**TDD evidence:** Red→green slices exercised empty/populated pages, safe prompt text, live progress, clear while running, real Worker termination with external child fake, SSE reconnection/page log subscriptions, completion focus, mobile bounds, unavailable status/retry, terminal messages/focus, delayed SSE rollback, reconnect stale-action window, and deleted-gallery completion. Additional transport-failure/delayed-HTTP checks passed. Events now invalidate a coalesced authoritative snapshot reader rather than blindly patching possibly older SSE progress.
+**Verification:** 24 real Chrome browser cases passed against isolated real FastAPI/HTTP/SSE/queue state; desktop/mobile screenshots inspected. 1145 other tests passed with the one existing failing test deselected and browser cases skipped; Ruff across src/tests and git diff --check passed. Full suite first exposed unchanged `test_enhance_image_scale_factor_missing_raises_import_error`; isolated rerun also fails because its test setup removes the import blocker and permits installed mflux to import. Neither that test nor image_enhancer.py changed. Two existing dependency deprecation warnings remain.
+**Outcome:** README documents panel behavior and opt-in browser command. Playwright is dev-only; used installed Chrome, no Chromium download. No live queue mutation, inference/model load, app restart, commit or push. Queue history/reordering/per-job removal remain out of scope.
+**Surprises:** Real mobile browser used a 980px layout without viewport metadata. Review plus deterministic delayed streams reproduced stale SSE rollback and reconnect actions enabling before fresh state; tests locked down both fixes. Existing missing-dependency test failure reported to user, left unrelated source untouched.
+**Promoted to Lessons Learned:** Yes — canonical queue snapshots/reconnect safety and heartbeat semantics.
+
+### [2026-12-15] Local model comparison
+
+Research only. Verified M4 Max / 36 GiB, saved FLUX 3 q4 size and prior hardware report. Compared mflux image alternatives including encoders and Q4 file sizes, Qwen4 Splash and specialist prompt upsampling. No model downloads, inference, or application changes. File sizes are not peak memory measurements.
+
+### [2026-12-15] Image-model restrictions
+
+Compared public model notes and anecdotal reports. No controlled comparison of stock Q4 text-to-image variants found. No inference or application changes.
+
+### [2026-12-15] Qwen-Image 2.1 Base versus Turbo
+
+Verified shared installed mflux CLI and defaults (40 vs 8 steps, guidance 1.0). No runtime benchmark.
+
+### [2026-12-17] Migrated to Qwen-Image 2.1 Turbo Q4
+
+FLUX already absent before download; no deletion needed. HF CLI failed to resolve the public repository; pinned direct transfer verified all 19 runtime files including LFS SHA-256. Migrated caption schema, renderer, metadata, CLI, provisioning, docs and tests. Preserved Qwen Splash, LMS unload, SeedVR2 and uncommitted queue work.
+Real offline renders: 512² success, then 864×1152 in 57.79 s at 23.50 GB active peak with bounded MLX cache. No live grammar/SeedVR2 or batch test. Isolated dev suite: 1152 passed, 24 opt-in skipped; installed-mflux suite retains known missing-dependency test failure. Ruff and whitespace clean.
+
+### [2026-12-17] Inkling 2 Mini prompt writer
+
+Switched LM Studio default to thinkingmachines/inkling-2-mini; Qwen-Image Turbo renderer unchanged. Verified real uncached request at 8192 context with reasoning off: six variable rules with seven choices each, exact title retained in seven expansions. Restored initially unloaded state. 237 targeted tests, Ruff and whitespace passed.

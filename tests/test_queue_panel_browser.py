@@ -1,0 +1,539 @@
+"""Real generated pages + real HTTP/SSE queue; no inference or production data.
+
+Run: RUN_BROWSER_TESTS=1 uv run pytest tests/test_queue_panel_browser.py
+Install Chromium first with: uv run playwright install chromium
+Or use installed Chrome: PLAYWRIGHT_CHANNEL=chrome
+"""
+
+import asyncio
+import os
+import socket
+import threading
+import time
+from unittest.mock import patch
+
+import pytest
+import uvicorn
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse, Response
+from playwright.sync_api import expect, sync_playwright
+
+from gallery import create_gallery
+from gallery_index import generate_master_index
+from server.queue_manager import QueueManager
+from server.models import TaskProgress, TaskType
+from server.worker import Worker
+
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("RUN_BROWSER_TESTS") != "1", reason="opt-in real browser checks"
+)
+
+
+@pytest.fixture
+def queue_site(tmp_path, monkeypatch):
+    import server.app as server_app
+    import server.routes as routes
+
+    queue = QueueManager(tmp_path / "queue.json")
+    shutdown = threading.Event()
+    monkeypatch.setattr(server_app, "shutdown_event", shutdown)
+    monkeypatch.setattr(server_app, "queue_manager", queue)
+    monkeypatch.setattr(routes, "get_queue_manager", server_app.get_queue_manager)
+    monkeypatch.setattr(routes, "get_worker", server_app.get_worker)
+    monkeypatch.setattr(server_app, "worker", None)
+    (tmp_path / "prompts").mkdir()
+    index = generate_master_index(tmp_path, interactive=True).read_text()
+    gallery = create_gallery(
+        tmp_path, "test", ["A test prompt"], 1,
+        interactive=True, run_id="test-run",
+    ).read_text()
+    app = FastAPI()
+    faults = {}
+
+    @app.post("/_test/fault")
+    async def fault(body: dict):
+        faults[body["path"]] = body
+        return {}
+
+    @app.middleware("http")
+    async def transport_fault(request, call_next):
+        fault = faults.get(request.url.path, {})
+        if fault.get("status"):
+            return Response(status_code=fault["status"])
+        response = await call_next(request)
+        if request.url.path == "/api/events":
+            original = response.body_iterator
+
+            async def delayed_events():
+                async for chunk in original:
+                    delay = faults.get("/api/events", {}).get("delay", 0)
+                    if delay and b"event: task_progress" in chunk:
+                        app.state.progress_delayed = True
+                        await asyncio.sleep(delay)
+                    yield chunk
+
+            response.body_iterator = delayed_events()
+            return response
+        if fault.get("delay"):
+            faults.pop(request.url.path, None)
+            app.state.delayed = True
+            await asyncio.sleep(fault["delay"])
+        return response
+
+    @app.get("/_test/delayed")
+    async def delayed():
+        return {
+            "delayed": getattr(app.state, "delayed", False),
+            "progress_delayed": getattr(app.state, "progress_delayed", False),
+        }
+
+    @app.get("/index", response_class=HTMLResponse)
+    async def index_page():
+        return index
+
+    @app.get("/gallery/test-run", response_class=HTMLResponse)
+    async def gallery_page():
+        return gallery
+
+    @app.post("/_test/progress")
+    async def progress(body: dict):
+        queue.update_progress(body.pop("task_id"), TaskProgress(**body))
+        return {}
+
+    @app.post("/_test/disconnect")
+    async def disconnect():
+        shutdown.set()
+        queue.emit_log("test", "Disconnecting test stream")
+        asyncio.get_running_loop().call_later(0.5, shutdown.clear)
+        return {}
+
+    @app.post("/_test/log")
+    async def log():
+        queue.emit_log("test", "Log after reconnection")
+        return {}
+
+    @app.post("/_test/complete")
+    async def complete(body: dict):
+        queue.complete_task(body["task_id"], body.get("result"))
+        return {}
+
+    @app.post("/_test/terminal")
+    async def terminal(body: dict):
+        if body["terminal"] == "fail":
+            queue.fail_task(body["task_id"], "Synthetic failure <b>not markup</b>")
+        else:
+            queue.cancel_task(body["task_id"])
+        return {}
+
+    @app.post("/_test/start-worker")
+    async def start_worker():
+        # Only the external inference process is replaced; real Worker.run/kill_current.
+        from test_worker_lifecycle import ChildProcess
+
+        child = ChildProcess()
+        worker = Worker(queue, tmp_path)
+        server_app.worker = worker
+
+        async def spawn(*args, **kwargs):
+            child.started.set()
+            return child
+
+        def finished(event, _data):
+            if event in {"task_cancelled", "task_failed", "task_completed"}:
+                worker.stop()
+
+        queue.add_listener(finished)
+        with patch("asyncio.create_subprocess_exec", spawn):
+            app.state.worker_task = asyncio.create_task(worker.run())
+            await asyncio.wait_for(child.started.wait(), 2)
+        return {}
+
+    app.include_router(routes.router)
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started and thread.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert server.started
+    try:
+        yield f"http://127.0.0.1:{port}", queue
+    finally:
+        shutdown.set()
+        server.should_exit = True
+        thread.join(timeout=10)
+        sock.close()
+
+
+@pytest.fixture
+def browser_page(request):
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel=os.environ.get("PLAYWRIGHT_CHANNEL") or None)
+        page = browser.new_page(**getattr(request, "param", {}))
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        yield page
+        browser.close()
+        assert errors == []
+
+
+@pytest.mark.parametrize("path", ["/index", "/gallery/test-run"])
+def test_empty_queue_is_discoverable_and_keyboard_expandable(queue_site, browser_page, path):
+    url, _ = queue_site
+    page = browser_page
+    page.goto(url + path)
+    panel = page.locator("#queue-status")
+    expect(panel).to_be_visible()
+    summary = panel.locator(":scope > summary")
+    expect(summary).to_contain_text("Queue · Empty")
+    summary.focus()
+    page.keyboard.press("Enter")
+    expect(panel.get_by_text("No waiting jobs", exact=True)).to_be_visible()
+    expect(panel.get_by_role("button", name="Stop current", exact=True)).to_be_disabled()
+    expect(panel.get_by_role("button", name="Clear waiting jobs", exact=True)).to_be_disabled()
+    page.keyboard.press("Enter")
+    expect(panel.get_by_text("No waiting jobs", exact=True)).not_to_be_visible()
+
+
+@pytest.mark.parametrize("path", ["/index", "/gallery/test-run"])
+def test_queue_shows_current_and_fifo_jobs_with_safe_details(queue_site, browser_page, path):
+    url, queue = queue_site
+    current = queue.add_task(TaskType.GENERATE_ALL_IMAGES, {
+        "run_id": "test-run", "images_per_prompt": 2, "width": 864,
+    })
+    queue.get_next_task()
+    queue.update_progress(current.id, TaskProgress(stage="image", current=4, total=50))
+    queue.add_task(TaskType.GENERATE_PIPELINE, {"prompt": '<img src=x onerror="alert(1)"> 🌈'})
+    queue.add_task(TaskType.ENHANCE_IMAGE, {"run_id": "test-run", "prompt_idx": 2, "image_idx": 0})
+    page = browser_page
+    page.goto(url + path)
+    panel = page.locator("#queue-status")
+    expect(panel.locator(":scope > summary")).to_contain_text("Queue · 1 running · 2 waiting")
+    expect(panel.locator("#progress-text")).to_contain_text("4/50")
+    panel.locator(":scope > summary").click()
+    running = panel.locator("#queue-running")
+    expect(running).to_contain_text("Generate images")
+    expect(running.get_by_role("link", name="test-run")).to_have_attribute("href", "/gallery/test-run")
+    running.get_by_text("Requested settings", exact=True).click()
+    expect(running).to_contain_text("Images per prompt: 2")
+    waiting = panel.locator("#queue-waiting > li")
+    expect(waiting).to_have_count(2)
+    expect(waiting.nth(0)).to_contain_text('<img src=x onerror="alert(1)"> 🌈')
+    expect(waiting.nth(0).locator("img")).to_have_count(0)
+    expect(waiting.nth(1)).to_contain_text("Enhance image")
+    expect(waiting.nth(1)).to_contain_text("Prompt 3 · image 1")
+    expect(panel.get_by_role("button", name="Stop current", exact=True)).to_be_enabled()
+    expect(panel.get_by_role("button", name="Clear waiting jobs", exact=True)).to_be_enabled()
+    if os.environ.get("QUEUE_SCREENSHOT_DIR"):
+        page.screenshot(path=os.path.join(os.environ["QUEUE_SCREENSHOT_DIR"], "queue-desktop-" + path.rsplit("/", 1)[-1] + ".png"))
+
+
+@pytest.mark.parametrize("path", ["/index", "/gallery/test-run"])
+def test_live_progress_preserves_expansion_focus_and_ignores_other_jobs(queue_site, browser_page, path):
+    url, queue = queue_site
+    current = queue.add_task(TaskType.GENERATE_ALL_IMAGES, {"width": 864})
+    queue.get_next_task()
+    page = browser_page
+    page.goto(url + path)
+    panel = page.locator("#queue-status")
+    expect(panel).to_contain_text("1 running")
+    panel.locator(":scope > summary").click()
+    settings = panel.get_by_text("Requested settings", exact=True)
+    settings.click()
+    settings.focus()
+    page.request.post(url + "/_test/progress", data={
+        "task_id": current.id, "stage": "image", "current": 7, "total": 50,
+    })
+    expect(panel.locator("#progress-text")).to_have_text("image · 7/50")
+
+    expect(settings).to_be_focused()
+    expect(panel.locator(".queue-settings")).to_be_visible()
+    expect(panel.locator(".queue-settings")).to_be_visible()
+    page.request.post(url + "/_test/progress", data={
+        "task_id": "previous-job", "stage": "image", "current": 99, "total": 100,
+    })
+    page.request.post(url + "/_test/progress", data={
+        "task_id": current.id, "stage": "heartbeat", "current": 0, "total": 0,
+    })
+    expect(panel.locator("#progress-text")).to_have_text("image · 7/50")
+
+@pytest.mark.parametrize("path", ["/index", "/gallery/test-run"])
+def test_clear_waiting_jobs_keeps_current_visible_and_running(queue_site, browser_page, path):
+    url, queue = queue_site
+    current = queue.add_task(TaskType.GENERATE_ALL_IMAGES, {})
+    queue.get_next_task()
+    queue.update_progress(current.id, TaskProgress(stage="image", current=4, total=50))
+    queue.add_task(TaskType.ENHANCE_ALL_IMAGES, {"run_id": "test-run"})
+    page = browser_page
+    page.goto(url + path)
+    panel = page.locator("#queue-status")
+    expect(panel).to_contain_text("1 waiting")
+    panel.locator(":scope > summary").click()
+    panel.get_by_role("button", name="Clear waiting jobs", exact=True).click()
+    expect(panel).to_contain_text("1 running · 0 waiting")
+    expect(panel.locator("#progress-text")).to_have_text("image · 4/50")
+    expect(panel.get_by_role("button", name="Stop current", exact=True)).to_be_enabled()
+    expect(panel.get_by_role("button", name="Clear waiting jobs", exact=True)).to_be_disabled()
+    status = page.request.get(url + "/api/status").json()
+    assert status["current_task"]["id"] == current.id
+    assert status["pending"] == []
+
+
+@pytest.mark.parametrize("path", ["/index", "/gallery/test-run"])
+def test_reconnect_restores_queue_and_page_listeners(queue_site, browser_page, path):
+    url, queue = queue_site
+    queue.add_task(TaskType.GENERATE_ALL_IMAGES, {"width": 864})
+    queue.get_next_task()
+    page = browser_page
+    page.goto(url + path)
+    panel = page.locator("#queue-status")
+    expect(panel).to_contain_text("1 running")
+    panel.locator(":scope > summary").click()
+    panel.get_by_text("Requested settings", exact=True).click()
+    page.request.post(url + "/_test/disconnect")
+    expect(panel).to_contain_text("Reconnecting")
+    page.request.post(url + "/api/generate", data={"prompt": "Queued while disconnected"})
+    expect(panel).to_contain_text("Queued while disconnected", timeout=10000)
+    expect(panel.locator("#queue-connection")).to_have_text("")
+    expect(panel.locator("#queue-running .queue-settings")).to_be_visible()
+    page.request.post(url + "/_test/log")
+    expect(page.locator("#log-content")).to_contain_text("Log after reconnection")
+
+
+@pytest.mark.parametrize("path", ["/index", "/gallery/test-run"])
+def test_stop_current_uses_worker_termination_and_preserves_waiting(queue_site, browser_page, path):
+    url, queue = queue_site
+    current = queue.add_task(TaskType.GENERATE_ALL_IMAGES, {})
+    waiting = queue.add_task(TaskType.ENHANCE_ALL_IMAGES, {"run_id": "test-run"})
+    page = browser_page
+    page.request.post(url + "/_test/start-worker")
+    page.goto(url + path)
+    panel = page.locator("#queue-status")
+    expect(panel).to_contain_text("1 running · 1 waiting")
+    panel.locator(":scope > summary").click()
+    panel.get_by_role("button", name="Stop current", exact=True).click()
+    expect(panel).to_contain_text("0 running · 1 waiting")
+    assert queue.get_task(current.id).status == "cancelled"
+    assert page.request.get(url + "/api/status").json()["pending"][0]["id"] == waiting.id
+    expect(panel.get_by_role("button", name="Stop current", exact=True)).to_be_disabled()
+
+
+@pytest.mark.parametrize("path", ["/index", "/gallery/test-run"])
+def test_completion_offers_explicit_refresh_without_losing_queue_focus(queue_site, browser_page, path):
+    url, queue = queue_site
+    current = queue.add_task(TaskType.REGENERATE_PROMPTS, {"run_id": "test-run"})
+    queue.get_next_task()
+    queue.add_task(TaskType.GENERATE_ALL_IMAGES, {"width": 864})
+    page = browser_page
+    page.goto(url + path)
+    panel = page.locator("#queue-status")
+    expect(panel).to_contain_text("1 running")
+    panel.locator(":scope > summary").click()
+    settings = panel.locator("#queue-waiting").get_by_text("Requested settings", exact=True)
+    settings.click()
+    settings.focus()
+    page.request.post(url + "/_test/complete", data={
+        "task_id": current.id,
+        "result": {"run_id": "test-run", "task_type": "regenerate_prompts"},
+    })
+    expect(panel.get_by_role("link", name="Open completed gallery")).to_be_visible()
+    expect(panel.get_by_role("button", name="Refresh this page")).to_be_visible()
+    expect(settings).to_be_focused()
+    # Guard the former delayed automatic reload, not just the immediate DOM update.
+    page.wait_for_timeout(1500)
+    expect(panel.locator(".queue-settings")).to_be_visible()
+    expect(settings).to_be_focused()
+
+
+@pytest.mark.parametrize("path", ["/index", "/gallery/test-run"])
+@pytest.mark.parametrize("browser_page", [{
+    "viewport": {"width": 375, "height": 812}, "is_mobile": True, "has_touch": True,
+}], indirect=True)
+def test_mobile_queue_is_bounded_and_scrollable_with_long_jobs(queue_site, browser_page, path):
+    url, queue = queue_site
+    current = queue.add_task(TaskType.GENERATE_ALL_IMAGES, {"run_id": "test-run"})
+    queue.get_next_task()
+    queue.update_progress(current.id, TaskProgress(
+        stage="image", current=4, total=8, message="A long progress message " * 80,
+    ))
+    for n in range(20):
+        queue.add_task(TaskType.GENERATE_PIPELINE, {"prompt": f"Scene {n}: " + "longword" * 60})
+    page = browser_page
+    page.goto(url + path)
+    panel = page.locator("#queue-status")
+    expect(panel).to_contain_text("20 waiting")
+    assert page.evaluate("window.innerWidth") == 375
+    assert panel.bounding_box()["height"] <= 180
+    panel.locator(":scope > summary").click()
+    assert panel.bounding_box()["height"] < 812 * 0.75
+    assert panel.locator("#progress-fill").bounding_box()["width"] > 100
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    panel.get_by_role("button", name="Clear waiting jobs", exact=True).scroll_into_view_if_needed()
+    assert panel.locator(".queue-body").evaluate("el => el.scrollTop > 0")
+    expect(panel.locator(":scope > summary")).to_be_in_viewport()
+    if os.environ.get("QUEUE_SCREENSHOT_DIR"):
+        page.screenshot(path=os.path.join(os.environ["QUEUE_SCREENSHOT_DIR"], path.rsplit("/", 1)[-1] + ".png"))
+
+
+def test_status_failure_is_not_empty_and_can_be_retried(queue_site, browser_page):
+    url, queue = queue_site
+    queue.add_task(TaskType.GENERATE_PIPELINE, {"prompt": "Still waiting"})
+    page = browser_page
+    page.request.post(url + "/_test/fault", data={"path": "/api/status", "status": 503})
+    page.goto(url + "/index")
+    panel = page.locator("#queue-status")
+    expect(panel.locator("#queue-text")).to_have_text("Queue · Unavailable")
+    panel.locator(":scope > summary").click()
+    expect(panel.get_by_text("No waiting jobs", exact=True)).not_to_be_visible()
+    expect(panel.get_by_role("button", name="Clear waiting jobs", exact=True)).to_be_disabled()
+    page.request.post(url + "/_test/fault", data={"path": "/api/status"})
+    panel.get_by_role("button", name="Retry queue status", exact=True).click()
+    expect(panel).to_contain_text("Still waiting")
+    expect(panel.get_by_role("button", name="Clear waiting jobs", exact=True)).to_be_enabled()
+
+
+@pytest.mark.parametrize("terminal, message", [
+    ("fail", "Failed: Synthetic failure <b>not markup</b>"), ("cancel", "Queue job cancelled"),
+])
+def test_removed_job_reports_outcome_and_restores_keyboard_focus(queue_site, browser_page, terminal, message):
+    url, queue = queue_site
+    current = queue.add_task(TaskType.GENERATE_ALL_IMAGES, {"width": 864})
+    queue.get_next_task()
+    page = browser_page
+    page.goto(url + "/index")
+    panel = page.locator("#queue-status")
+    expect(panel).to_contain_text("1 running")
+    summary = panel.locator(":scope > summary")
+    summary.click()
+    panel.get_by_text("Requested settings", exact=True).focus()
+    page.request.post(url + "/_test/terminal", data={"task_id": current.id, "terminal": terminal})
+    expect(panel.locator("#queue-outcome")).to_have_text(message)
+    expect(panel.locator("#queue-outcome b")).to_have_count(0)
+    expect(page.locator("#queue-announcement")).to_have_text(message)
+    expect(panel).to_contain_text("Queue · Empty")
+    expect(summary).to_be_focused()
+
+
+def test_delayed_snapshot_never_rolls_back_newer_progress(queue_site, browser_page):
+    url, queue = queue_site
+    current = queue.add_task(TaskType.GENERATE_ALL_IMAGES, {})
+    queue.get_next_task()
+    queue.update_progress(current.id, TaskProgress(stage="image", current=2, total=50))
+    page = browser_page
+    page.goto(url + "/index")
+    progress = page.locator("#progress-text")
+    expect(progress).to_have_text("image · 2/50")
+    page.request.post(url + "/_test/fault", data={"path": "/api/status", "delay": 1})
+    page.request.post(url + "/api/generate", data={"prompt": "A later job"})
+    page.wait_for_function("async () => (await (await fetch('/_test/delayed')).json()).delayed")
+    page.request.post(url + "/_test/progress", data={
+        "task_id": current.id, "stage": "image", "current": 7, "total": 50,
+    })
+    expect(progress).to_have_text("image · 7/50")
+
+    page.evaluate("""() => {
+        window.progressHistory = [];
+        new MutationObserver(() => progressHistory.push(document.getElementById('progress-text').textContent))
+          .observe(document.getElementById('progress-text'), {childList: true});
+    }""")
+    page.wait_for_timeout(1500)  # Let the deliberately delayed older HTTP response arrive.
+    expect(progress).to_have_text("image · 7/50")
+    assert "image · 2/50" not in page.evaluate("progressHistory")
+    page.locator("#queue-status > summary").click()
+    expect(page.locator("#queue-waiting")).to_contain_text("A later job")
+
+
+def test_reconnect_keeps_actions_disabled_until_fresh_status_arrives(queue_site, browser_page):
+    url, queue = queue_site
+    current = queue.add_task(TaskType.GENERATE_ALL_IMAGES, {})
+    queue.get_next_task()
+    page = browser_page
+    page.add_init_script("""
+        window.streamOpens = 0;
+        const NativeEventSource = window.EventSource;
+        window.EventSource = class extends NativeEventSource {
+            constructor(...args) {
+                super(...args);
+                this.addEventListener('open', () => window.streamOpens++);
+            }
+        };
+    """)
+    page.goto(url + "/index")
+    panel = page.locator("#queue-status")
+    expect(panel).to_contain_text("1 running")
+    panel.locator(":scope > summary").click()
+    page.request.post(url + "/_test/disconnect")
+    expect(panel).to_contain_text("Reconnecting")
+    page.request.post(url + "/_test/complete", data={"task_id": current.id})
+    page.request.post(url + "/_test/fault", data={"path": "/api/status", "delay": 2})
+    page.wait_for_function("window.streamOpens >= 2")
+    page.wait_for_function("async () => (await (await fetch('/_test/delayed')).json()).delayed")
+    # At this instant the stream reopened but its authoritative HTTP snapshot is held.
+    assert panel.get_by_role("button", name="Stop current", exact=True).is_disabled()
+    expect(panel).to_contain_text("Queue · Empty", timeout=10000)
+
+
+def test_failed_clear_leaves_jobs_and_shows_error(queue_site, browser_page):
+    url, queue = queue_site
+    job = queue.add_task(TaskType.GENERATE_PIPELINE, {"prompt": "Keep me"})
+    page = browser_page
+    page.goto(url + "/index")
+    panel = page.locator("#queue-status")
+    expect(panel).to_contain_text("1 waiting")
+    panel.locator(":scope > summary").click()
+    page.request.post(url + "/_test/fault", data={"path": "/api/queue/clear", "status": 503})
+    panel.get_by_role("button", name="Clear waiting jobs", exact=True).click()
+    expect(page.locator("#toast-region")).to_contain_text("Clear waiting jobs failed")
+    expect(panel).to_contain_text("Keep me")
+    expect(panel.get_by_role("button", name="Clear waiting jobs", exact=True)).to_be_enabled()
+    assert page.request.get(url + "/api/status").json()["pending"][0]["id"] == job.id
+
+
+def test_delayed_sse_cannot_roll_back_a_newer_status_snapshot(queue_site, browser_page):
+    url, queue = queue_site
+    current = queue.add_task(TaskType.GENERATE_ALL_IMAGES, {})
+    queue.get_next_task()
+    queue.update_progress(current.id, TaskProgress(stage="image", current=2, total=50))
+    queue.add_task(TaskType.GENERATE_PIPELINE, {"prompt": "Waiting"})
+    page = browser_page
+    page.goto(url + "/index")
+    panel = page.locator("#queue-status")
+    progress = panel.locator("#progress-text")
+    expect(progress).to_have_text("image · 2/50")
+    panel.locator(":scope > summary").click()
+    page.request.post(url + "/_test/fault", data={"path": "/api/events", "delay": 1})
+    page.request.post(url + "/_test/progress", data={"task_id": current.id, "stage": "image", "current": 3, "total": 50})
+    page.wait_for_function("async () => (await (await fetch('/_test/delayed')).json()).progress_delayed")
+    page.request.post(url + "/_test/progress", data={"task_id": current.id, "stage": "image", "current": 7, "total": 50})
+    # Clear triggers a fresh REST snapshot while old SSE progress remains in transit.
+    panel.get_by_role("button", name="Clear waiting jobs", exact=True).click()
+    expect(progress).to_have_text("image · 7/50")
+    page.evaluate("""() => {
+        window.progressHistory = [];
+        new MutationObserver(() => progressHistory.push(document.getElementById('progress-text').textContent))
+          .observe(document.getElementById('progress-text'), {childList: true});
+    }""")
+    page.wait_for_timeout(2500)
+    assert "image · 3/50" not in page.evaluate("progressHistory")
+    expect(progress).to_have_text("image · 7/50")
+
+def test_deleted_gallery_completion_never_links_to_missing_gallery(queue_site, browser_page):
+    url, queue = queue_site
+    current = queue.add_task(TaskType.DELETE_GALLERY, {"run_id": "test-run"})
+    queue.get_next_task()
+    page = browser_page
+    page.goto(url + "/index")
+    panel = page.locator("#queue-status")
+    expect(panel).to_contain_text("1 running")
+    panel.locator(":scope > summary").click()
+    page.request.post(url + "/_test/complete", data={
+        "task_id": current.id, "result": {"run_id": "test-run", "deleted": True},
+    })
+    expect(panel.locator("#queue-outcome")).to_contain_text("Gallery deleted")
+    expect(panel.get_by_role("link", name="Open completed gallery")).to_have_count(0)
+    expect(panel.get_by_role("button", name="Refresh this page")).to_be_visible()
+    expect(panel).to_contain_text("Queue · Empty")

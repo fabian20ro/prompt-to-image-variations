@@ -1,4 +1,4 @@
-"""Prompt-template requirements for the caption-only FLUX workflow."""
+"""Prompt-template requirements for Qwen-Image 2.1 Turbo."""
 
 import json
 from types import SimpleNamespace
@@ -22,9 +22,10 @@ def test_get_system_prompt_default_uses_configured_templates_dir(tmp_path, monke
     assert get_system_prompt() == "configured prompt"
 
 
-def test_project_system_prompt_is_flux_specific():
+def test_project_system_prompt_targets_qwen_image_turbo():
     prompt = get_system_prompt()
-    assert "FLUX 3 Image Klein" in prompt
+    assert "Qwen-Image 2.1 Turbo" in prompt
+    assert "FLUX" not in prompt
     assert "Tracery" in prompt
     assert "continuous" in prompt
     assert "TARGET CANVAS" in prompt
@@ -43,7 +44,7 @@ def test_project_system_prompt_is_flux_specific():
     "5 or 6 are acceptable",
     "Never 2–4",
     "No duplicates or synonym padding",
-    "100–350 words",
+    "Match caption length to scene complexity",
     "Avoid padding simple requests",
     "Preserve explicit subjects, attributes, counts, positions, style, and exact visible wording",
     "Preserve visible wording in its original script, case, punctuation, and line breaks",
@@ -75,6 +76,7 @@ def test_example_explores_open_medium_and_multiple_visual_axes():
     for medium in ("photograph", "watercolor", "oil painting", "linocut", "vector", "3D render", "paper-cut"):
         assert any(medium.lower() in caption.lower().split(".", 1)[0] for caption in captions)
     assert all(caption.count('"MOUNTAIN TEA"') == 1 for caption in captions)
+    assert all("vertical poster" in caption.split(".", 1)[0] for caption in captions)
 
 
 def test_template_treats_unspecified_traits_as_creative_axes_not_fixed_defaults():

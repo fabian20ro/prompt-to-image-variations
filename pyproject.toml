@@ -24,6 +24,7 @@ images = [
 [dependency-groups]
 dev = [
   "httpx>=0.28.1",
+  "playwright>=1.64.1",
   "pytest>=8.0.0",
   "pytest-asyncio>=1.0.0",
   "pytest-cov>=4.0.0",
