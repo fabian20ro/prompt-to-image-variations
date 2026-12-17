@@ -9,8 +9,8 @@ from pathlib import Path
 def _default_model_path() -> Path:
     """Cross-platform default path for the mflux model."""
     if platform.system() == "Darwin":
-        return Path.home() / "Library/Caches/mflux/models/flux3-klein-q4"
-    return Path.home() / ".cache" / "mflux" / "models" / "flux3-klein-q4"
+        return Path.home() / "Library/Caches/mflux/models/qwen-image-2.1-turbo-q4"
+    return Path.home() / ".cache" / "mflux" / "models" / "qwen-image-2.1-turbo-q4"
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +56,7 @@ def _get_env_str(key: str, default: str) -> str:
 class LMStudioConfig:
     """Configuration for LM Studio connection."""
     base_url: str = "http://localhost:1234/v1"
-    model: str = "qwen3.8-27b-splash"
+    model: str = "thinkingmachines/inkling-2-mini"
     timeout: float = 60.0  # seconds
 
     def __post_init__(self):
@@ -245,7 +245,7 @@ ENV_VAR_DOCS: dict[str, dict[str, str]] = {
         "type": "int",
     },
     "PROMPT_GEN_IMAGE_MODEL_PATH": {
-        "desc": "Path to the saved FLUX 3 Klein q4 checkpoint (cross-platform auto-detected if unset)",
+        "desc": "Path to the saved Qwen-Image 2.1 Turbo q4 checkpoint (cross-platform auto-detected if unset)",
         "default": str(_default_model_path()),
         "type": "str",
     },

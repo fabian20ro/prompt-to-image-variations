@@ -137,48 +137,308 @@ class LogPanel:
 
 
 class QueueStatusBar:
-    """Queue status bar component for the index page."""
+    """Shared, non-modal queue disclosure for interactive pages."""
 
     @staticmethod
     def html() -> str:
         """Build the queue status bar HTML."""
         return '''
-  <div id="queue-status" class="queue-status hidden">
-    <div class="queue-info">
-      <span id="queue-text">Idle</span>
+  <details id="queue-status" class="queue-status">
+    <summary class="queue-info">
+      <span id="queue-text">Queue · Loading…</span>
+      <span id="queue-disclosure" aria-hidden="true"></span>
+      <span id="progress-text"></span>
+      <span id="queue-connection" role="status"></span>
+    </summary>
+    <div id="progress-container" class="progress-container" hidden>
+      <div class="progress-bar"><div id="progress-fill" class="progress-fill" style="width: 0%"></div></div>
     </div>
-    <div id="progress-container" class="progress-container hidden">
-      <div class="progress-bar">
-        <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+    <div class="queue-body">
+      <p id="queue-outcome" hidden></p>
+      <h2 id="queue-running-heading" hidden>Running</h2>
+      <ul id="queue-running"></ul>
+      <h2>Waiting</h2>
+      <p id="queue-empty" hidden>No waiting jobs</p>
+      <ol id="queue-waiting"></ol>
+      <div class="queue-actions">
+        <button id="btn-kill" type="button" class="btn-danger btn-small" disabled>Stop current</button>
+        <button id="btn-clear" type="button" class="btn-secondary btn-small" disabled>Clear waiting jobs</button>
+        <button id="queue-retry" type="button" class="btn-secondary btn-small" hidden>Retry queue status</button>
       </div>
-      <span id="progress-text">0%</span>
     </div>
-    <div class="queue-actions">
-      <button id="btn-kill" class="btn-danger btn-small hidden">Kill</button>
-      <button id="btn-clear" class="btn-secondary btn-small hidden">Clear Queue</button>
-    </div>
-  </div>'''
+  </details>
+  <span id="queue-announcement" class="queue-sr-only" role="status"></span>'''
 
     @staticmethod
     def css() -> str:
         """CSS for queue status bar."""
         return '''
     /* Queue status bar */
-    .queue-status { position: fixed; bottom: 0; left: 0; right: 0; background: #2a2a2a; border-top: 1px solid #444; padding: 12px 20px; display: flex; align-items: center; gap: 16px; z-index: 1000; flex-wrap: wrap; }
-    .queue-status.hidden { display: none; }
-    .queue-info { flex: 1; font-size: 14px; color: #ddd; }
-    .progress-container { display: flex; align-items: center; gap: 12px; }
-    .progress-container.hidden { display: none; }
-    .progress-bar { width: min(38vw, 240px); min-width: 140px; height: 8px; background: #444; border-radius: 4px; overflow: hidden; }
-    .progress-fill { height: 100%; background: #4a9eff; transition: width 0.3s; }
-    .queue-actions { display: flex; gap: 8px; }
-    .queue-actions .hidden { display: none; }
+    body { padding-bottom: 110px; }
+    .queue-status { position: fixed; bottom: 0; left: 0; right: 0; background: #24282f; color: #eee; border-top: 1px solid #525c69; z-index: 1000; box-shadow: 0 -4px 20px #0003; }
+    .queue-status > summary { min-height: 52px; padding: 12px 20px; cursor: pointer; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; list-style: none; }
+    .queue-status > summary::-webkit-details-marker { display: none; }
+    .queue-info { font-size: 14px; }
+    #queue-disclosure { margin-left: auto; color: #a9cfff; }
+    #queue-disclosure::after { content: 'Expand ▴'; }
+    .queue-status[open] #queue-disclosure::after { content: 'Collapse ▾'; }
+    .queue-status summary:focus-visible, .queue-status button:focus-visible, .queue-status a:focus-visible { outline: 2px solid #8fc4ff; outline-offset: -2px; }
+    .queue-body { padding: 0 20px 16px; max-height: 55dvh; overflow-y: auto; overscroll-behavior: contain; }
+    .queue-body h2 { font-size: 14px; color: #b8c8db; margin: 12px 0 8px; }
+    .queue-status a { color: #a9cfff; }
+    .queue-status button, .queue-status summary { min-height: 44px; }
+    .queue-status [hidden] { display: none !important; }
+    .queue-actions { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 12px; }
+    #queue-running { list-style: none; padding: 0; }
+    #queue-waiting { padding-left: 28px; }
+    .queue-job { padding: 12px; margin-bottom: 8px; background: #303640; border-radius: 6px; overflow-wrap: anywhere; }
+    .queue-job > a { display: block; margin-top: 4px; }
+    .queue-job p { margin: 6px 0; white-space: pre-wrap; }
+    .queue-job summary { cursor: pointer; display: flex; align-items: center; color: #b8c8db; font-size: 13px; }
+    .queue-settings { white-space: pre-line; font-size: 13px; color: #cbd4e1; }
+    .progress-container { padding: 0 20px 8px; }
+    .progress-bar { height: 4px; background: #444; border-radius: 4px; overflow: hidden; }
+    .progress-fill { height: 100%; background: #78b6ff; }
+    #progress-text { flex-basis: 100%; min-width: 0; color: #bbc5d2; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #progress-text:empty { display: none; }
+    #queue-connection { color: #ffd28a; font-size: 12px; flex-basis: 100%; }
+    #queue-connection:empty { display: none; }
+    .queue-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     @media (max-width: 720px) {
-      .queue-status { padding: 10px 12px; gap: 10px; }
-      .queue-info { width: 100%; flex: 1 0 100%; }
-      .progress-container { flex: 1; min-width: 0; }
-      .queue-actions { width: 100%; justify-content: flex-end; }
+      .queue-status > summary { padding: 10px 12px; }
+      .queue-body { padding: 0 12px 12px; }
     }'''
+
+    @staticmethod
+    def js() -> str:
+        """Bind the shared disclosure to queue events."""
+        return '''
+  function initQueuePanel(es) {
+    const panel = document.getElementById('queue-status');
+    const text = document.getElementById('queue-text');
+    const running = document.getElementById('queue-running');
+    const waiting = document.getElementById('queue-waiting');
+    const stop = document.getElementById('btn-kill');
+    const clear = document.getElementById('btn-clear');
+    const retry = document.getElementById('queue-retry');
+    const names = {
+      generate_pipeline: 'Generate prompts', generate_from_grammar: 'Create gallery from grammar',
+      regenerate_prompts: 'Regenerate prompts', generate_image: 'Generate image',
+      enhance_image: 'Enhance image', generate_all_images: 'Generate images',
+      enhance_all_images: 'Enhance images', delete_gallery: 'Delete gallery'
+    };
+    const settingsNames = {
+      count: 'Prompt count', images_per_prompt: 'Images per prompt', max_prompts: 'Max prompts',
+      width: 'Width', height: 'Height', seed: 'Seed', temperature: 'Temperature',
+      generate_images: 'Generate images', resume: 'Resume', enhance: 'Enhance',
+      softness: 'Softness', enhance_softness: 'Enhancement softness',
+      enhance_after: 'Enhance after', enhance_tiled_vae: 'Tiled enhancement'
+    };
+    const rows = new Map();
+    let snapshot = null;
+    let statusFresh = false;
+    let clearing = false;
+    let stopping = false;
+    let refreshing = false;
+    let refreshRequested = false;
+    let epoch = 0;
+    let streamState = 'connecting';
+    const connection = document.getElementById('queue-connection');
+    const announcement = document.getElementById('queue-announcement');
+    const outcome = document.getElementById('queue-outcome');
+
+    function element(tag, parent, className = '') {
+      const node = document.createElement(tag);
+      node.className = className;
+      parent.appendChild(node);
+      return node;
+    }
+
+    function row(task) {
+      let parts = rows.get(task.id);
+      if (!parts) {
+        const node = document.createElement('li');
+        node.className = 'queue-job';
+        node.dataset.taskId = task.id;
+        const title = element('strong', node);
+        const link = element('a', node);
+        const preview = element('p', node);
+        const progress = element('p', node);
+        const details = element('details', node);
+        element('summary', details).textContent = 'Requested settings';
+        const settings = element('div', details, 'queue-settings');
+        parts = {node, title, link, preview, progress, details, settings};
+        rows.set(task.id, parts);
+      }
+      parts.title.textContent = names[task.type] || 'Queue job';
+      parts.link.hidden = !task.run_id;
+      if (task.run_id) {
+        parts.link.textContent = task.run_id;
+        parts.link.href = '/gallery/' + encodeURIComponent(task.run_id);
+      }
+      parts.preview.textContent = task.preview;
+      parts.preview.hidden = !task.preview;
+      parts.progress.textContent = task.status === 'running' ? progressText(task.progress) : '';
+      const settings = Object.entries(task.settings || {}).filter(([key]) => settingsNames[key]);
+      parts.details.hidden = !settings.length;
+      parts.settings.textContent = settings.map(([key, value]) => `${settingsNames[key]}: ${value}`).join('\\n');
+      return parts.node;
+    }
+
+    function progressText(progress) {
+      if (!progress) return '';
+      const count = progress.total > 0 ? `${progress.current}/${progress.total}` : '';
+      return [progress.message || progress.stage, count].filter(Boolean).join(' · ');
+    }
+
+    function render(data) {
+      const focused = document.activeElement;
+      const focusedRow = focused?.closest('.queue-job');
+      snapshot = data;
+      const current = data.current_task;
+      const pending = data.pending;
+      text.textContent = current || pending.length
+        ? `Queue · ${current ? 1 : 0} running · ${pending.length} waiting` : 'Queue · Empty';
+      stop.disabled = !statusFresh || streamState !== 'connected' || stopping || !current;
+      clear.disabled = !statusFresh || streamState !== 'connected' || clearing || !pending.length;
+      document.getElementById('queue-empty').hidden = !!pending.length;
+      document.getElementById('queue-running-heading').hidden = !current;
+      document.getElementById('progress-text').textContent = progressText(current?.progress);
+      const total = current?.progress.total || 0;
+      document.getElementById('progress-container').hidden = !total;
+      document.getElementById('progress-fill').style.width = total
+        ? Math.max(0, Math.min(100, current.progress.current / total * 100)) + '%' : '0%';
+      const active = new Set([...(current ? [current.id] : []), ...pending.map(task => task.id)]);
+      for (const [id, parts] of rows) {
+        if (!active.has(id)) { parts.node.remove(); rows.delete(id); }
+      }
+      for (const [parent, tasks] of [[running, current ? [current] : []], [waiting, pending]]) {
+        tasks.forEach((task, index) => {
+          const node = row(task);
+          if (parent.children[index] !== node) parent.insertBefore(node, parent.children[index] || null);
+        });
+      }
+      if (focusedRow && !focused.isConnected) panel.querySelector('summary').focus({preventScroll: true});
+      else if (focusedRow && document.activeElement !== focused) focused.focus({preventScroll: true});
+    }
+
+    async function refresh() {
+      epoch++;
+      refreshRequested = true;
+      if (refreshing) return;
+      refreshing = true;
+      retry.disabled = true;
+      try {
+        while (refreshRequested) {
+          refreshRequested = false;
+          const requestedEpoch = epoch;
+          try {
+            const response = await fetch('/api/status', {cache: 'no-store', signal: AbortSignal.timeout(10000)});
+            if (!response.ok) throw new Error('Queue status unavailable');
+            const data = await response.json();
+            if (requestedEpoch !== epoch) { refreshRequested = true; continue; }
+            statusFresh = true;
+            render(data);
+            retry.hidden = true;
+            connection.textContent = streamState === 'connected' ? '' : 'Reconnecting · showing last known state';
+          } catch (_error) {
+            if (requestedEpoch === epoch) {
+              statusFresh = false;
+              retry.hidden = false;
+              connection.textContent = snapshot ? 'Queue unavailable · showing last known state' : 'Queue unavailable';
+              if (!snapshot) text.textContent = 'Queue · Unavailable';
+              else render(snapshot);
+            }
+          }
+        }
+      } finally { refreshing = false; retry.disabled = false; }
+    }
+
+    retry.addEventListener('click', refresh);
+
+    clear.addEventListener('click', async () => {
+      clearing = true;
+      clear.disabled = true;
+      try {
+        const response = await fetch('/api/queue/clear', {method: 'POST'});
+        if (!response.ok) throw new Error('Clear waiting jobs failed');
+        showToast('Waiting jobs cleared', 'success');
+      } catch (error) {
+        showToast(error.message, 'error');
+      } finally {
+        clearing = false;
+        await refresh();
+        if (snapshot) render(snapshot);
+      }
+    });
+
+    stop.addEventListener('click', async () => {
+      stopping = true;
+      stop.disabled = true;
+      try {
+        const response = await fetch('/api/worker/kill', {method: 'POST'});
+        if (!response.ok) throw new Error('Stop current failed');
+        const result = await response.json();
+        showToast(result.message || 'Stop requested', 'success');
+      } catch (error) {
+        showToast(error.message, 'error');
+      } finally {
+        stopping = false;
+        await refresh();
+        if (snapshot) render(snapshot);
+      }
+    });
+
+    es.addEventListener('status', refresh);
+    es.addEventListener('connection', e => {
+      streamState = e.detail;
+      statusFresh = false;
+      epoch++;
+      connection.textContent = streamState === 'connected' ? 'Refreshing queue…' : streamState === 'unavailable'
+        ? 'Live updates unavailable · reload to reconnect' : 'Reconnecting · showing last known state';
+      if (snapshot) render(snapshot);
+      if (streamState === 'connected') refresh();
+    });
+    for (const event of ['queue_updated', 'queue_cleared', 'task_started', 'task_completed', 'task_failed', 'task_cancelled']) {
+      es.addEventListener(event, refresh);
+    }
+    for (const [event, label] of [['task_failed', 'Failed'], ['task_cancelled', 'Queue job cancelled']]) {
+      es.addEventListener(event, e => {
+        const data = JSON.parse(e.data);
+        const message = data.error ? `${label}: ${data.error}` : label;
+        outcome.hidden = false;
+        outcome.textContent = message;
+        announcement.textContent = message;
+        if (event === 'task_failed') showToast(message, 'error');
+      });
+    }
+    es.addEventListener('task_completed', e => {
+      const data = JSON.parse(e.data);
+      announcement.textContent = 'Queue job completed';
+      outcome.hidden = false;
+      outcome.textContent = 'Queue job completed';
+      if (!data.result?.run_id) return;
+      outcome.textContent = data.result.deleted ? 'Gallery deleted. ' : 'Gallery updated. ';
+      if (!data.result.deleted) {
+        const link = element('a', outcome);
+        link.textContent = 'Open completed gallery';
+        link.href = '/gallery/' + encodeURIComponent(data.result.run_id);
+      }
+      const reload = element('button', outcome, 'btn-secondary btn-small');
+      reload.type = 'button';
+      reload.textContent = 'Refresh this page';
+      reload.addEventListener('click', () => location.reload());
+      showToast(data.result.deleted ? 'Gallery deleted · refresh the list when ready' : 'Gallery updated · open the queue for its link', 'success');
+    });
+    es.addEventListener('task_progress', e => {
+      const progress = JSON.parse(e.data);
+      // Events are invalidations, not authoritative state: a queued event may
+      // arrive after a newer HTTP snapshot. One coalesced reader owns rendering.
+      if (progress.stage !== 'heartbeat') refresh();
+    });
+    refresh();
+  }
+'''
 
 
 class ProgressBar:
@@ -325,45 +585,54 @@ class SSEClient:
   let eventSource = null;
   let sseRetryCount = 0;
   const MAX_SSE_RETRIES = 10;
+  const sseListeners = [];
+  // Stable subscriptions: callers register once; every new transport reattaches.
+  const sseClient = {
+    addEventListener(type, listener) {
+      sseListeners.push([type, listener]);
+      if (eventSource) eventSource.addEventListener(type, listener);
+    }
+  };
+
+  function connectionState(state) {
+    for (const [type, listener] of sseListeners) {
+      if (type === 'connection') listener(new CustomEvent('connection', {detail: state}));
+    }
+  }
 
   function connectSSE() {
-    if (eventSource) {
-      eventSource.close();
-      eventSource = null;
-    }
-
+    if (eventSource) eventSource.close();
+    eventSource = null;
     if (sseRetryCount >= MAX_SSE_RETRIES) {
-      console.warn('SSE: Max retries reached, giving up');
-      return;
+      connectionState('unavailable');
+      return sseClient;
     }
-
     try {
-      eventSource = new EventSource('/api/events');
-    } catch (e) {
-      console.error('SSE: Failed to create EventSource', e);
-      return;
-    }
-
-    eventSource.onopen = () => {
-      console.log('SSE connected');
-      sseRetryCount = 0;
-    };
-
-    eventSource.onerror = (e) => {
-      console.error('SSE error', e);
-      if (eventSource) {
-        eventSource.close();
+      const source = new EventSource('/api/events');
+      eventSource = source;
+      for (const [type, listener] of sseListeners) source.addEventListener(type, listener);
+      source.onopen = () => {
+        sseRetryCount = 0;
+        connectionState('connected');
+      };
+      source.onerror = () => {
+        if (eventSource !== source) return;
+        source.close();
         eventSource = null;
-      }
-      sseRetryCount++;
-      const delay = Math.min(3000 * Math.pow(2, sseRetryCount - 1), 30000);
-      console.log(`SSE: Retry ${sseRetryCount}/${MAX_SSE_RETRIES} in ${delay}ms`);
-      setTimeout(connectSSE, delay);
-    };
+        retrySSE();
+      };
+      source.addEventListener('ping', () => {});
+    } catch (_error) {
+      retrySSE();
+    }
+    return sseClient;
+  }
 
-    eventSource.addEventListener('ping', () => {});
-
-    return eventSource;
+  function retrySSE() {
+    sseRetryCount++;
+    connectionState(sseRetryCount >= MAX_SSE_RETRIES ? 'unavailable' : 'reconnecting');
+    const delay = Math.min(3000 * Math.pow(2, sseRetryCount - 1), 30000);
+    if (sseRetryCount < MAX_SSE_RETRIES) setTimeout(connectSSE, delay);
   }'''
 
 

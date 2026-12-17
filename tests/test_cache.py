@@ -107,7 +107,7 @@ def test_cache_full_integrity(tmp_path, monkeypatch):
     metadata = json.loads(metadata_file.read_text())
     assert metadata["user_prompt"] == user_prompt
     assert metadata["hash"] == prompt_hash
-    assert metadata["prompt_schema"] == "flux3-caption-v1"
+    assert metadata["prompt_schema"] == "qwen-image-2.1-turbo-caption-v1"
     assert metadata["lm_model"] == settings.lm_studio.model
     assert "created_at" in metadata
 

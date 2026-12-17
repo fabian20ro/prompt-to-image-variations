@@ -31,6 +31,10 @@ move it to the Archive section at the bottom with a date and reason.
 
 ## Code Patterns & Pitfalls
 
+**[2026-11-08]** Treat queue SSE events as invalidations, not newer-than-HTTP state — A delayed event can overwrite a newer REST snapshot, just as a delayed HTTP response can overwrite newer events. The shared panel uses a coalesced authoritative snapshot reader with invalidation tracking, stable task-ID DOM nodes, and subscriptions restored on reconnect. Keep actions disabled until a fresh reconnect snapshot arrives. Real-browser regressions reproduce both ordering directions and the stale-action window.
+
+**[2026-11-08]** Heartbeats are liveness, not progress — Ignore heartbeat progress before persistence/notification; filtering only in the UI still lets reloads restore `0/0`. Verified through the real worker loop with an external child-process fake and a persisted queue snapshot.
+
 **[2026-11-07]** Separate requested constraints from invented defaults in prompt examples — Fixing an unrequested medium/viewpoint/palette in origin removes those axes from every expansion. Keep relevant unspecified traits variable, including medium/style per user preference; bundle dependencies but leave independent groups recombinable. Example combination checks prove structural variation, not live LLM adherence or image quality.
 
 **[2026-11-07]** Resolve API-version conflicts against the pinned runtime — mflux 0.24.0 SeedVR2 accepts `resolution`, not separate `width`/`height` kwargs. Preserve the fixed 2× contract when merging older generic controls. Exercise real Click progress bars at the CLI seam: Click's `ProgressBar` has no `write` method; emit status with `click.echo`.
@@ -59,6 +63,8 @@ move it to the Archive section at the bottom with a date and reason.
 
 ## Performance & Infrastructure
 
+**[2026-12-17]** Turbo Q4 memory — MLX reported 19.75 GB reusable cache after a single uncapped 512² render, separate from the active peak. Temporarily targeting 1 GiB cache during inference yielded 1.15 GB cached after 864×1152, with a 23.50 GB active peak. Restore the previous process limit on success and failure. These are different resolutions, not a same-input speed comparison.
+
 **[2026-11-08]** Distinguish batch deadline from memory failure — The former 1800-second worker deadline terminated healthy batches and reproduced SIGTERM plus Python's leaked-semaphore shutdown warning in a CPU-only probe. Inner cancellation also hid timeout failures as cancelled/no-error. The worker now has no default overall deadline; its outer execution layer owns explicit deadline/shutdown status, separately from bounded child cleanup. The warning alone is not evidence of a GPU memory leak; the liveness setting is a polling interval, not a task deadline.
 
 **[2026-11-08]** Bound embeddings separately from model weights — Installed mflux 0.24.0 `_Flux3KleinCore._encode_prompt` stores every unique prompt's tensors in an unbounded `prompt_cache`. The renderer now retains only the current prompt while reusing weights; failed inference/image saves clear embeddings. CPU weak-reference probes confirm reference release, not a native memory plateau or crash causation. Allocator-cache clearing alone cannot release live references. MLX diagnostic peaks stay process-wide so per-image logging does not reset wider hardware acceptance measurements.
@@ -85,6 +91,8 @@ move it to the Archive section at the bottom with a date and reason.
 **[2026-02-07]** Prefer non-blocking UI confirmations - Replacing `alert/confirm` with toast/modal flows reduces disruptive UI pauses and improves task continuity.
 
 ---
+
+**[2026-12-18] Turbo caption comparisons** — Freeze the expanded caption, not just the image seed. Test one conflicting clause at a time: deleting only “and slightly tapering toward the top” restored the requested cylinder at seed 42. A full rewrite alone cannot isolate the cause.
 
 ## Archive
 

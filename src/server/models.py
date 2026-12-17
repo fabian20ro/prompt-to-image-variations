@@ -164,12 +164,59 @@ class EnhanceAllImagesRequest(BaseModel):
 
 # API Response Models
 
+class QueueTaskSummary(BaseModel):
+    """Allowlisted, compact job information for the queue panel."""
+    id: str
+    type: TaskType
+    status: TaskStatus
+    run_id: str | None = None
+    preview: str = ""
+    settings: dict[str, int | float | bool | str] = Field(default_factory=dict)
+    started_at: datetime | None = None
+    progress: TaskProgress = Field(default_factory=TaskProgress)
+
+    @classmethod
+    def from_task(cls, task: Task) -> "QueueTaskSummary":
+        params = task.params
+        preview = params.get("prompt") or params.get("title") or ""
+        if task.type in (TaskType.GENERATE_IMAGE, TaskType.ENHANCE_IMAGE):
+            prompt_idx, image_idx = params.get("prompt_idx"), params.get("image_idx", 0)
+            if isinstance(prompt_idx, int) and isinstance(image_idx, int):
+                preview = f"Prompt {prompt_idx + 1} · image {image_idx + 1}"
+        preview = preview if isinstance(preview, str) else ""
+        settings = {
+            key: value for key, value in params.items()
+            if key in {
+                "count", "images_per_prompt", "max_prompts", "width", "height", "seed",
+                "temperature", "generate_images", "resume", "enhance", "softness",
+                "enhance_softness", "enhance_after", "enhance_tiled_vae",
+            } and isinstance(value, (int, float, bool))
+        }
+        run_id = params.get("run_id")
+        return cls(
+            id=task.id, type=task.type, status=task.status,
+            run_id=run_id if isinstance(run_id, str) else None,
+            preview=preview[:240], settings=settings, started_at=task.started_at,
+            progress=task.progress.model_copy(deep=True),
+        )
+
+
 class StatusResponse(BaseModel):
     """Response for queue status endpoint."""
     queue_length: int
-    current_task: Task | None
+    current_task: QueueTaskSummary | None
+    pending: list[QueueTaskSummary] = Field(default_factory=list)
     pending_count: int
     completed_count: int
+
+    @classmethod
+    def from_state(cls, state: QueueState) -> "StatusResponse":
+        return cls(
+            queue_length=len(state.pending) + bool(state.current_task),
+            current_task=QueueTaskSummary.from_task(state.current_task) if state.current_task else None,
+            pending=[QueueTaskSummary.from_task(task) for task in state.pending],
+            pending_count=len(state.pending), completed_count=len(state.completed),
+        )
 
 
 class TaskResponse(BaseModel):

@@ -10,7 +10,7 @@ from filelock import FileLock
 from grammar_history import load_grammar_history
 from html_components import (
     LogPanel,
-    ProgressBar,
+    QueueStatusBar,
     Buttons,
     NavHeader,
     GalleryStyles,
@@ -382,15 +382,13 @@ def _build_interactive_action_bar(run_id: str) -> str:
     <button id="btn-enhance-all" class="btn-secondary">Enhance All</button>
     <button id="btn-archive" class="btn-secondary">Save to Archive</button>
     <div class="action-spacer"></div>
-    <button id="btn-clear-queue" class="btn-secondary">Clear Queue</button>
-    <button id="btn-kill" class="btn-danger">Kill Current</button>
   </div>
 '''
 
 
 def _build_interactive_progress_bar() -> str:
     """Build the fixed progress bar at bottom."""
-    return ProgressBar.html()
+    return QueueStatusBar.html()
 
 
 def _build_log_panel() -> str:
@@ -403,6 +401,7 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
     log_js = LogPanel.js()
     sse_js = SSEClient.js()
     notify_js = Notifications.js()
+    queue_js = QueueStatusBar.js()
     history_json = json.dumps(grammar_history)
 
     return f'''
@@ -422,12 +421,6 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
   const btnRegenerate = document.getElementById('btn-regenerate');
   const btnGenerateAll = document.getElementById('btn-generate-all');
   const btnEnhanceAll = document.getElementById('btn-enhance-all');
-  const btnClearQueue = document.getElementById('btn-clear-queue');
-  const btnKill = document.getElementById('btn-kill');
-  const progressBar = document.getElementById('progress-bar');
-  const progressMessage = document.getElementById('progress-message');
-  const progressFill = document.getElementById('progress-fill');
-  const progressText = document.getElementById('progress-text');
   const logPanel = document.getElementById('log-panel');
   const grammarHistoryList = document.getElementById('grammar-history-list');
   const grammarDraftKey = `grammar-draft:${{RUN_ID}}`;
@@ -449,6 +442,7 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
 
   // Shared SSE connection logic
 {sse_js}
+{queue_js}
 
   async function withButtonBusy(btn, busyText, fn) {{
     if (!btn) return fn();
@@ -541,85 +535,7 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
     const es = connectSSE();
     if (!es) return;
 
-    es.addEventListener('status', (e) => {{
-      const data = JSON.parse(e.data);
-      if (data.current) {{
-        progressBar.classList.remove('hidden');
-        progressMessage.textContent = `Running: ${{data.current.type}}`;
-        if (data.current.progress) {{
-          const p = data.current.progress;
-          const pct = p.total > 0 ? Math.round((p.current / p.total) * 100) : 0;
-          progressFill.style.width = pct + '%';
-          progressText.textContent = `${{p.current}}/${{p.total}}`;
-          if (p.message) progressMessage.textContent = p.message;
-        }}
-      }}
-    }});
-
-    es.addEventListener('task_started', (e) => {{
-      progressBar.classList.remove('hidden');
-      const task = JSON.parse(e.data);
-      progressMessage.textContent = `Running: ${{task.type}}`;
-    }});
-
-    es.addEventListener('task_progress', (e) => {{
-      const data = JSON.parse(e.data);
-      const pct = data.total > 0 ? Math.round((data.current / data.total) * 100) : 0;
-      progressFill.style.width = pct + '%';
-      progressText.textContent = `${{data.current}}/${{data.total}}`;
-      if (data.message) progressMessage.textContent = data.message;
-    }});
-
-    es.addEventListener('task_completed', (e) => {{
-      const data = JSON.parse(e.data);
-      progressMessage.textContent = 'Completed';
-      // Reload page if this was a regenerate_prompts task for this gallery
-      if (data.result && data.result.task_type === 'regenerate_prompts' && data.result.run_id === RUN_ID) {{
-        setTimeout(() => window.location.reload(), 500);
-      }}
-    }});
-
-    es.addEventListener('task_failed', (e) => {{
-      const data = JSON.parse(e.data);
-      progressMessage.textContent = 'Failed: ' + data.error;
-    }});
-
-    es.addEventListener('task_cancelled', (e) => {{
-      progressMessage.textContent = 'Cancelled';
-    }});
-
-    es.addEventListener('queue_cleared', (e) => {{
-      progressBar.classList.add('hidden');
-      progressFill.style.width = '0%';
-      progressText.textContent = '';
-      showToast('Queue cleared', 'success');
-    }});
-
-    es.addEventListener('queue_updated', (e) => {{
-      const data = JSON.parse(e.data);
-      if (data.current) {{
-        progressBar.classList.remove('hidden');
-        progressMessage.textContent = `Running: ${{data.current.type}}`;
-        if (data.current.progress) {{
-          const p = data.current.progress;
-          const pct = p.total > 0 ? Math.round((p.current / p.total) * 100) : 0;
-          progressFill.style.width = pct + '%';
-          progressText.textContent = `${{p.current}}/${{p.total}}`;
-          if (p.message) progressMessage.textContent = p.message;
-        }}
-      }} else if (data.pending_count > 0) {{
-        progressBar.classList.remove('hidden');
-        progressMessage.textContent = `${{data.pending_count}} task(s) pending...`;
-        progressFill.style.width = '0%';
-        progressText.textContent = '';
-      }} else {{
-        // No current task and no pending - hide after brief delay
-        setTimeout(() => {{
-          progressBar.classList.add('hidden');
-          progressFill.style.width = '0%';
-        }}, 1500);
-      }}
-    }});
+    initQueuePanel(es);
 
     es.addEventListener('image_ready', (e) => {{
       const data = JSON.parse(e.data);
@@ -727,8 +643,6 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
         }});
       }});
       localStorage.removeItem(grammarDraftKey);
-      progressBar.classList.remove('hidden');
-      progressMessage.textContent = 'Regenerating prompts...';
       showToast('Prompt regeneration queued', 'success');
     }});
   }}
@@ -748,8 +662,6 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
       await withButtonBusy(btnGenerateAll, 'Queueing...', async () => {{
         await apiPost(`/api/gallery/${{RUN_ID}}/generate-all`, data);
       }});
-      progressBar.classList.remove('hidden');
-      progressMessage.textContent = 'Queued image generation...';
       showToast('Image generation queued', 'success');
     }});
   }}
@@ -762,27 +674,7 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
           softness: softness
         }});
       }});
-      progressBar.classList.remove('hidden');
-      progressMessage.textContent = 'Queued enhancement...';
       showToast('Enhancement queued', 'success');
-    }});
-  }}
-
-  if (btnClearQueue) {{
-    btnClearQueue.addEventListener('click', async () => {{
-      await withButtonBusy(btnClearQueue, 'Clearing...', async () => {{
-        await apiPost('/api/queue/clear');
-      }});
-      showToast('Queue clear requested', 'success');
-    }});
-  }}
-
-  if (btnKill) {{
-    btnKill.addEventListener('click', async () => {{
-      await withButtonBusy(btnKill, 'Killing...', async () => {{
-        await apiPost('/api/worker/kill');
-      }});
-      showToast('Kill signal sent', 'success');
     }});
   }}
 
@@ -808,8 +700,6 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
         image_idx: imageIdx
       }});
     }});
-    progressBar.classList.remove('hidden');
-    progressMessage.textContent = `Generating image ${{promptIdx}}_${{imageIdx}}...`;
     showToast(`Queued image ${{promptIdx}}_${{imageIdx}}`, 'success');
   }};
 
@@ -821,8 +711,6 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
         softness: softness
       }});
     }});
-    progressBar.classList.remove('hidden');
-    progressMessage.textContent = `Enhancing image ${{promptIdx}}_${{imageIdx}}...`;
     showToast(`Queued enhancement for ${{promptIdx}}_${{imageIdx}}`, 'success');
   }};
 
@@ -903,14 +791,8 @@ def _build_interactive_styles() -> str:
         GalleryStyles.css() +
         Buttons.css() +
         Notifications.css() +
-        ProgressBar.css() +
+        QueueStatusBar.css() +
         '''
-    .progress-container { display: flex; align-items: center; gap: 12px; }
-    .progress-fill { height: 100%; background: #4a9eff; transition: width 0.3s; }
-
-    /* Adjust body padding */
-    body { padding-bottom: 80px; }
-
     /* Image settings form */
     .settings-section { margin-bottom: 16px; background: #2a2a2a; border-radius: 8px; }
     .settings-section summary { padding: 12px 16px; cursor: pointer; color: #888; font-size: 14px; }
@@ -1012,6 +894,7 @@ def _build_gallery_html(
 <head>
   <title>Gallery: {prefix}</title>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   {base_tag}
   <style>
     body {{ font-family: system-ui; padding: 20px; background: #1a1a1a; color: #fff; }}

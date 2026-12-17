@@ -509,3 +509,66 @@ raw metadata before producer defaults can erase the distinction between absent a
 **What happened:** Saved the two local documentation updates in an identified stash. Created a non-tracking recovery branch at current master, reverted only c8d174b as ordinary commit 2cf6b58, verified its tree exactly matches pre-push 601d87e, and explicitly pushed `HEAD:refs/heads/master`. Remote master verified at 2cf6b58. Created non-tracking `codex/fix-generation-memory-and-worker` from the revert and reapplied the original fixes as d504ac8; verified its tree exactly matches the tested original. Restored the saved journal/lesson updates without conflicts. Pushed using the full fixes-branch destination and verified both actual remote heads and the branch's own upstream before creating the PR.
 **Outcome:** https://github.com/fabian20ro/prompt-to-image-variations/pull/85 targets master and is mergeable, with CI/CodeQL initially queued. Full suites rerun after reapplication: 1138 passed on Python 3.11.16 and 3.13.15; configured Ruff and whitespace checks clean, same two upstream deprecation warnings. Publication-error and recovery notes retained in a documentation follow-up commit on the PR branch. No force-push, history rewrite, PR merge, model loads, inference, environment/cache changes or app restart. Native long-batch memory stability remains unverified.
 **Promoted to Lessons Learned:** Yes; explicit-destination and non-tracking-branch workflow validated.
+
+### [2026-11-08] Added always-visible push-destination hint
+
+**Context:** User requested a short hint preventing accidental direct master pushes.
+**What happened:** Added one actionable Git-push constraint to AGENTS.md: PR pushes use an explicit feature-branch destination, while master pushes require an explicit request. Detailed incident and recovery guidance remain in LESSONS_LEARNED.md; no Git configuration or hooks changed.
+**Outcome:** Documentation-only change; whitespace check passed. No tests needed, commit or push performed.
+**Promoted to Lessons Learned:** No; existing validated push-safety lesson already covers the incident.
+
+### [2026-11-08] Published push guard and planned expandable queue visibility
+
+**Context:** User requested committing/pushing the hint as a PR, then a recommendation and implementation plan for an expandable queue UI; no UI implementation requested.
+**What happened:** Confirmed PR #85 merged, created non-tracking `codex/document-safe-pr-push` from current master, committed the hint as 3e8cf1a and pushed with an explicit destination. Verified master unchanged and opened https://github.com/fabian20ro/prompt-to-image-variations/pull/86. Read-only Planner/UX agents and source inspection informed the queue plan: a shared non-modal bottom disclosure on index and interactive galleries, current job plus FIFO pending rows, safe compact snapshots shared by REST/SSE, reconnect subscription restoration, stable focus/expansion and heartbeat-safe progress. Existing backend already persists job lists; current public status exposes mostly counts. Batches remain single jobs, not fictitious independently cancellable image rows.
+**Outcome:** Recommend visibility-first v1 with existing stop-current/clear-waiting controls; defer per-job removal, reorder, pause/retry and history until needed. Plan includes API/real-queue and emitted-JS behavioral tests, keyboard/mobile/reconnect QA using synthetic data, and no model loads or live queue mutations. No runtime/UI code changed; documentation whitespace check passed.
+**Surprise:** Current reconnect code recreates EventSource without restoring page-registered listeners, and clear-queue handlers hide active status. These are source-inspection findings to lock down with regressions during implementation, not claimed runtime reproductions.
+**Promoted to Lessons Learned:** No; no new behavior implemented or hardware verification performed.
+
+
+### [2026-11-08] Implemented shared expandable queue with seam-confirmed TDD
+
+**Context:** User approved the recommended expandable queue UI and Matt Pocock TDD; confirmed public queue/status/SSE, generated index/gallery browser interactions, and worker lifecycle seams. No publication requested in this iteration.
+**What happened:** Created `codex/expandable-queue-panel`; implemented compact allowlisted REST/SSE snapshots, detached locked queue state, and heartbeat-safe persisted progress. Replaced duplicate page status handlers/footers with one keyboard-accessible bottom disclosure: current job, FIFO waiting jobs, preview/gallery links, requested settings, independent Stop current/Clear waiting jobs, explicit unavailable/retry/reconnecting states. Stable rows preserve expansion/focus; lost-row focus returns to the main disclosure. Completion uses gallery links and explicit refresh instead of automatic reloads; deletion never links to the removed gallery. Added viewport metadata and removed conflicting legacy footer styles.
+**TDD evidence:** Red→green slices exercised empty/populated pages, safe prompt text, live progress, clear while running, real Worker termination with external child fake, SSE reconnection/page log subscriptions, completion focus, mobile bounds, unavailable status/retry, terminal messages/focus, delayed SSE rollback, reconnect stale-action window, and deleted-gallery completion. Additional transport-failure/delayed-HTTP checks passed. Events now invalidate a coalesced authoritative snapshot reader rather than blindly patching possibly older SSE progress.
+**Verification:** 24 real Chrome browser cases passed against isolated real FastAPI/HTTP/SSE/queue state; desktop/mobile screenshots inspected. 1145 other tests passed with the one existing failing test deselected and browser cases skipped; Ruff across src/tests and git diff --check passed. Full suite first exposed unchanged `test_enhance_image_scale_factor_missing_raises_import_error`; isolated rerun also fails because its test setup removes the import blocker and permits installed mflux to import. Neither that test nor image_enhancer.py changed. Two existing dependency deprecation warnings remain.
+**Outcome:** README documents panel behavior and opt-in browser command. Playwright is dev-only; used installed Chrome, no Chromium download. No live queue mutation, inference/model load, app restart, commit or push. Queue history/reordering/per-job removal remain out of scope.
+**Surprises:** Real mobile browser used a 980px layout without viewport metadata. Review plus deterministic delayed streams reproduced stale SSE rollback and reconnect actions enabling before fresh state; tests locked down both fixes. Existing missing-dependency test failure reported to user, left unrelated source untouched.
+**Promoted to Lessons Learned:** Yes — canonical queue snapshots/reconnect safety and heartbeat semantics.
+
+### [2026-12-15] Local model comparison
+
+Research only. Verified M4 Max / 36 GiB, saved FLUX 3 q4 size and prior hardware report. Compared mflux image alternatives including encoders and Q4 file sizes, Qwen4 Splash and specialist prompt upsampling. No model downloads, inference, or application changes. File sizes are not peak memory measurements.
+
+### [2026-12-15] Image-model restrictions
+
+Compared public model notes and anecdotal reports. No controlled comparison of stock Q4 text-to-image variants found. No inference or application changes.
+
+### [2026-12-15] Qwen-Image 2.1 Base versus Turbo
+
+Verified shared installed mflux CLI and defaults (40 vs 8 steps, guidance 1.0). No runtime benchmark.
+
+### [2026-12-17] Migrated to Qwen-Image 2.1 Turbo Q4
+
+FLUX already absent before download; no deletion needed. HF CLI failed to resolve the public repository; pinned direct transfer verified all 19 runtime files including LFS SHA-256. Migrated caption schema, renderer, metadata, CLI, provisioning, docs and tests. Preserved Qwen Splash, LMS unload, SeedVR2 and uncommitted queue work.
+Real offline renders: 512² success, then 864×1152 in 57.79 s at 23.50 GB active peak with bounded MLX cache. No live grammar/SeedVR2 or batch test. Isolated dev suite: 1152 passed, 24 opt-in skipped; installed-mflux suite retains known missing-dependency test failure. Ruff and whitespace clean.
+
+### [2026-12-17] Inkling 2 Mini prompt writer
+
+Switched LM Studio default to thinkingmachines/inkling-2-mini; Qwen-Image Turbo renderer unchanged. Verified real uncached request at 8192 context with reasoning off: six variable rules with seven choices each, exact title retained in seven expansions. Restored initially unloaded state. 237 targeted tests, Ruff and whitespace passed.
+
+### [2026-12-17] Prepared combined queue and Turbo migration PR
+
+Integrated origin/master at 1bc3cee, preserved both worker progress tests, adapted new provenance tests and restored initial progress width for gallery updates. Isolated suite: 1210 passed; 24 browser checks passed separately. Inkling caption instructions align with the Turbo examples; no comparative visual benchmark.
+
+### [2026-12-18] Local Inkling / Qwen-Image 2.1 Turbo Q4 caption comparison
+
+Froze three uncached Inkling 2 Mini expansions (Tracery seed 2026), unloaded LM Studio, then rendered brief/current/manual at seeds 42 and 137. Verified 19 PNGs and sidecars including one deletion-only control; second control skipped when Nemotron loaded. Local report: generated/verification/turbo-ab/index.html. Dusk cues helped both portraits; all six titles correct. Both Inkling cylinders tapered; removing only the taper clause restored seed 42. No production changes.
+
+### [2026-12-18] Applied caption findings to Inkling
+
+Protected defining geometry, added visible lighting/material cues and single-sentence headline guidance, separated example typography and framing. 29 offline template and expansion checks passed. No inference or benchmark rerun.
+
+### [2026-12-18] Inkling prompt follow-up
+
+Prepared a separate prompt-only follow-up with benchmark notes on the open Turbo migration branch (#95). Generated images remain local.

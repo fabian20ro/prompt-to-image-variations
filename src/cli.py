@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI entry point for the FLUX 3 Image Klein prompt generator."""
+"""CLI entry point for the Qwen-Image 2.1 Turbo prompt generator."""
 
 import shutil
 import sys
@@ -295,7 +295,7 @@ def _status_echo(message: str) -> None:
 @click.option(
     '--no-enhance-tiled-vae',
     is_flag=True,
-    help='Disable SeedVR2 tiled VAE decoding; does not affect FLUX generation'
+    help='Disable SeedVR2 tiled VAE decoding; does not affect Qwen-Image generation'
 )
 @click.option(
     '--serve',
@@ -363,7 +363,7 @@ def main(
     timestamps: bool = False,
 ):
     """
-    Generate FLUX 3 Image Klein prompt variations using local LLM-powered Tracery grammars.
+    Generate Qwen-Image 2.1 Turbo prompt variations using local LLM-powered Tracery grammars.
 
     Example:
         uv run python src/cli.py -p "a dragon flying over mountains" -n 50
@@ -681,7 +681,7 @@ def _print_settings(quiet: bool = False) -> None:
     if not quiet:
         import dataclasses as dc
 
-        print("FLUX 3 Image Klein CLI Settings")
+        print("Qwen-Image 2.1 Turbo CLI Settings")
         print("=" * 50)
         for name, obj in [("LM Studio", settings.lm_studio),
                            ("Image Generation", settings.image_generation),

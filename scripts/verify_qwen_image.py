@@ -1,7 +1,7 @@
 """Opt-in real LM Studio/Metal acceptance checks; never run by pytest.
 
-uv run python scripts/verify_flux3.py --mode corpus
-uv run python scripts/verify_flux3.py --mode e2e
+uv run python scripts/verify_qwen_image.py --mode corpus
+uv run python scripts/verify_qwen_image.py --mode e2e
 """
 
 import argparse
@@ -40,23 +40,19 @@ CORPUS = [
 ]
 
 
-def checkpoint(output: Path, revision: str) -> list[dict]:
-    """Verify the saved bundle and record the explicitly observed download revision."""
+def checkpoint(output: Path) -> list[dict]:
+    """Verify the local Turbo bundle without changing its provenance."""
     import mlx.core as mx
     from PIL import Image
     path = validate_checkpoint()
-    snapshot = Path.home() / ".cache/huggingface/hub/models--black-forest-labs--flux-3-image-klein/snapshots" / revision
-    if not revision or not snapshot.is_dir() or not all(file.exists() for file in snapshot.rglob("*")):
-        raise ValueError("Supply the complete source snapshot revision used by mflux-save")
+    provenance = json.loads((path / "provenance.json").read_text())
     started = time.monotonic()
     mx.reset_peak_memory()
     image = generate_image("Studio photograph of one red ceramic teapot on white linen. Soft light enters from frame-left, producing a short grey shadow to the right. The round body has a curved handle and a short spout. Straight-on medium view, plain cream background.", output / "checkpoint.png", seed=42, width=512, height=512)
-    record = {"success": Image.open(image).size == (512, 512), "source_revision": revision,
-              "source_repo": "black-forest-labs/flux-3-image-klein", "mflux_version": "0.24.0",
+    record = {"success": Image.open(image).size == (512, 512), "source_revision": provenance["source_revision"],
+              "source_repo": "mflux-community/qwen-image-2-1-turbo-mflux-q4", "mflux_version": "0.24.0",
               "saved_bytes": sum(file.stat().st_size for file in path.rglob("*") if file.is_file()),
               "seconds": round(time.monotonic() - started, 2), "peak_gb": round(mx.get_peak_memory() / 1e9, 3)}
-    if record["success"]:
-        (path / "provenance.json").write_text(json.dumps(record, indent=2))
     clear_model_cache()
     (output / "checkpoint.json").write_text(json.dumps(record, indent=2))
     print(json.dumps(record), flush=True)
@@ -131,13 +127,12 @@ def e2e(output: Path) -> list[dict]:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("checkpoint", "corpus", "e2e"), required=True)
-    parser.add_argument("--source-revision", default="")
-    parser.add_argument("--output", type=Path, default=Path("generated/verification") / datetime.now().strftime("flux3-%Y%m%d-%H%M%S"))
+    parser.add_argument("--output", type=Path, default=Path("generated/verification") / datetime.now().strftime("qwen-image-%Y%m%d-%H%M%S"))
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO)
     if args.mode == "checkpoint":
-        results = checkpoint(args.output, args.source_revision)
+        results = checkpoint(args.output)
     else:
         results = corpus(args.output) if args.mode == "corpus" else e2e(args.output)
     raise SystemExit(0 if all(row["success"] for row in results) else 1)

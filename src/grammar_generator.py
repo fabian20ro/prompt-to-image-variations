@@ -18,7 +18,7 @@ LM_STUDIO_BASE_URL = settings.lm_studio.base_url
 
 # Cache directory for generated grammars (from centralized paths)
 CACHE_DIR = paths.grammars_dir
-PROMPT_SCHEMA_VERSION = "flux3-caption-v1"
+PROMPT_SCHEMA_VERSION = "qwen-image-2.1-turbo-caption-v1"
 LM_CONTEXT_LENGTH = 8192
 LM_LOAD_ATTEMPTS = 3
 logger = logging.getLogger(__name__)
@@ -88,7 +88,7 @@ def get_system_prompt(templates_dir: Path | None = None) -> str:
 
 
 def hash_prompt(user_prompt: str, width: int = 864, height: int = 1152, temperature: float = 0.7) -> str:
-    """Generate a schema-versioned hash for caching FLUX captions.
+    """Generate a schema-versioned hash for caching Qwen-Image captions.
 
     Args:
         user_prompt: The user's image description

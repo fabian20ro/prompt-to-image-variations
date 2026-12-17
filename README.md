@@ -1,8 +1,8 @@
 # Prompt to Image Variations
 
-Local procedural prompt generation and image rendering for FLUX 3 Image Klein on Apple Silicon.
+Local procedural prompt generation and image rendering for Qwen-Image 2.1 Turbo on Apple Silicon.
 
-The application asks a local Qwen model in LM Studio to create a FLUX-oriented Tracery grammar, expands that grammar into prompt variations, and optionally renders them with a persistent 4-bit FLUX 3 Image Klein checkpoint through mflux. SeedVR2 2× enhancement is available as a second local stage.
+The application asks a local Inkling 2 Mini model in LM Studio to create a Qwen-Image-oriented Tracery grammar, expands that grammar into prompt variations, and optionally renders them with a persistent 4-bit Qwen-Image 2.1 Turbo checkpoint through mflux. SeedVR2 2× enhancement is available as a second local stage.
 
 No paid or hosted inference API is used.
 
@@ -11,7 +11,7 @@ No paid or hosted inference API is used.
 - macOS on Apple Silicon
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/)
-- LM Studio with `qwen3.8-27b-splash`
+- LM Studio with `thinkingmachines/inkling-2-mini`
 - LM Studio CLI (`lms`) on `PATH`
 - Enough free disk space to download the source checkpoint and save the approximately 5 GB q4 checkpoint
 
@@ -25,54 +25,46 @@ uv sync --extra images --group dev
 Start the LM Studio local server at `http://localhost:1234/v1`. The configured model ID is:
 
 ```text
-qwen3.8-27b-splash
+thinkingmachines/inkling-2-mini
 ```
 
 Override it when necessary:
 
 ```bash
-export PROMPT_GEN_LM_STUDIO_MODEL=qwen3.8-27b-splash
+export PROMPT_GEN_LM_STUDIO_MODEL=thinkingmachines/inkling-2-mini
 ```
 
-## Provision FLUX 3 Image Klein q4
+## Provision Qwen-Image 2.1 Turbo q4
 
 The application intentionally loads only a previously saved 4-bit checkpoint. Default location:
 
 ```text
-~/Library/Caches/mflux/models/flux3-klein-q4
+~/Library/Caches/mflux/models/qwen-image-2.1-turbo-q4
 ```
 
-Accept access terms for [the distilled model](https://huggingface.co/black-forest-labs/flux-3-image-klein), then log in locally. Never share the token in chat. Create the checkpoint once with mflux 0.24.0:
+Download the [prequantized mflux bundle](https://huggingface.co/mflux-community/qwen-image-2-1-turbo-mflux-q4) directly (~10 GB). No full-precision source checkpoint is needed.
 
 ```bash
-mkdir -p ~/Library/Caches/mflux/models
-uv run hf auth login
-lms unload --all
-uv run mflux-save \
-  --model flux3-image-klein \
-  --quantize 4 \
-  --path ~/Library/Caches/mflux/models/flux3-klein-q4
+uv run python scripts/download_qwen_image.py
 ```
 
-Custom location:
+Requires curl. Re-run to resume interrupted transfers and verify SHA-256 for large files. For a custom location, set this before downloading and launching:
 
 ```bash
-export PROMPT_GEN_IMAGE_MODEL_PATH=/absolute/path/to/flux3-klein-q4
+export PROMPT_GEN_IMAGE_MODEL_PATH=/absolute/path/to/qwen-image-2.1-turbo-q4
 ```
-
-After verifying generation, the larger source checkpoint in the Hugging Face cache may be removed manually. Do not remove the saved q4 directory.
 
 ## Memory handoff
 
-Grammar inference and image inference do not coexist in unified memory. Immediately before loading FLUX 3 or SeedVR2, the application runs:
+Grammar inference and image inference do not coexist in unified memory. Immediately before loading Qwen-Image 2.1 Turbo or SeedVR2, the application runs:
 
 ```bash
 lms unload --all
 ```
 
-Image generation fails closed if the CLI is missing, times out, or cannot unload the models. FLUX is released before SeedVR2; image models are released before Qwen. Before an uncached grammar request, the application checks LM Studio's native model inventory and synchronously reloads Qwen by its exact model ID with an 8192-token context. Transient load failures have at most three attempts; invalid configuration is not retried.
+Image generation fails closed if the CLI is missing, times out, or cannot unload the models. Qwen-Image is released before SeedVR2; image models are released before Inkling 2 Mini. Before an uncached grammar request, the application checks LM Studio's native model inventory and synchronously reloads Inkling 2 Mini by its exact model ID with an 8192-token context. Transient load failures have at most three attempts; invalid configuration is not retried.
 
-Within a batch, FLUX weights stay loaded but only the current prompt's embeddings are retained. Failed inference/image saves clear those embeddings. Other LM Studio clients can still reload Qwen during image work: unloading is not an exclusive memory reservation.
+Within a batch, Qwen-Image weights stay loaded but only the current prompt's embeddings are retained. Failed inference/image saves clear those embeddings. Other LM Studio clients can still reload Inkling 2 Mini during image work: unloading is not an exclusive memory reservation.
 
 Generation and enhancement stream `[image-memory]` JSON records to stderr before and after each image (or `failed` on an ordinary exception). Records contain the output filename and MLX `active_bytes`, `cache_bytes`, and `process_peak_bytes`, without prompt text. The peak is the process-wide high-water mark, not a reset per-image peak; these are MLX allocations, not total system memory. Native aborts cannot emit the final snapshot. Web workers forward these records to the live log stream.
 
@@ -86,7 +78,7 @@ uv run python src/cli.py \
   --count 20
 ```
 
-Generate prompts and FLUX 3 images:
+Generate prompts and Qwen-Image 2.1 Turbo images:
 
 ```bash
 uv run python src/cli.py \
@@ -135,14 +127,14 @@ Important options:
 | `--width`, `--height` | Output dimensions; multiples of 16 |
 | `--seed INT` | Reproducible starting seed |
 | `--max-prompts INT` | Limit prompts rendered as images |
-| `--no-enhance-tiled-vae` | Disable SeedVR2 tiling; FLUX uses its built-in strip decoder |
+| `--no-enhance-tiled-vae` | Disable SeedVR2 tiling; does not affect the image generator |
 | `--enhance` | Apply SeedVR2 2× enhancement |
 | `--enhance-softness FLOAT` | SeedVR2 softness from 0 to 1 |
-| `--enhance-after` | Release FLUX 3 before batch enhancement |
+| `--enhance-after` | Release Qwen-Image 2.1 Turbo before batch enhancement |
 | `--dry-run` | Print grammar without rendering |
 | `--serve` | Start the web UI |
 
-Model architecture, quantization, inference steps, and guidance are deliberately not configurable. Generation always uses distilled FLUX 3 Image Klein q4, 16 inference steps, and no CFG. Dimensions must be 64–4096, divisible by 16. Legacy/unknown-model runs cannot be rendered in place; import their grammar into a new run instead. Historical galleries remain readable.
+Model architecture, quantization, inference steps, and guidance are deliberately not configurable. Generation always uses distilled Qwen-Image 2.1 Turbo q4, 8 inference steps, and guidance 1.0. Dimensions must be 64–4096, divisible by 16. Legacy/unknown-model runs cannot be rendered in place; import their grammar into a new run instead. Historical galleries remain readable.
 
 ## Web UI
 
@@ -161,17 +153,15 @@ Open `http://localhost:8000`. The UI provides:
 - editable grammar history
 - galleries and archived images
 
+Expand **Queue** at the bottom of the index or an interactive gallery to see the running job and waiting jobs in execution order. Rows include gallery links, prompt previews, and expandable requested settings. A batch is one job with its own progress—not separately queued images.
+
+**Stop current** terminates the active worker; **Clear waiting jobs** leaves it running. The panel stays available when empty, preserves expansion during updates, and marks disconnected/stale state. **Retry queue status** recovers failed status requests. Completion provides a gallery link and an explicit refresh button instead of reloading away unsaved edits. Static exported galleries remain offline-only.
+
 ## Prompt format
 
-Qwen returns strict Tracery JSON. Each expansion is a complete continuous caption, following [BFL's guide](https://docs.bfl.ai/guides/prompting_unified_building) and [upsampler instructions](https://huggingface.co/black-forest-labs/flux-3-image-klein-pup/blob/main/system_prompts.json):
+Inkling 2 Mini returns strict Tracery JSON. Each expansion is a continuous English caption for [Qwen-Image 2.1 Turbo](https://huggingface.co/Inkling 2 Mini/Qwen-Image-2.1-Turbo). Lead with the main subject or artifact and the chosen visual treatment. Bind exact quoted text to its surface and describe layouts in reading order. Preserve explicit constraints and keep unspecified traits variable.
 
-1. Medium/style first; explicit user constraints stay fixed. Unspecified medium and style vary too—there is no automatic photography default.
-2. Coherent scene, lighting and framing, then concrete subject details and spatial relationships.
-3. Exact quoted visible wording; no quality-tag padding. Typically 100–350 words, shorter for simple subjects.
-
-Structured posters, infographics, interfaces, and comics describe reading order and text placement in prose. Target canvas is provided to Qwen. Each generated varying rule targets seven distinct alternatives, with five as the minimum. Fixed rules may have one. Imported grammars may use fewer choices. Modifiers, actions, missing references, and cycles are rejected; literal `#`, `[` and `]` must be escaped with a backslash (doubled in JSON). Structured bounding-box layouts are not implemented.
-
-Qwen treats the input as a creative brief, not an exhaustive list of allowed details. Relevant unspecified traits—appearance, clothing, pose, materials, setting, light, palette, composition and typography—are creative axes. Open briefs usually use 2–5 meaningful variation groups, within eight rules total; dependent choices stay bundled to avoid contradictory combinations. A specified photograph stays photographic, but an unspecified medium can explore photography, painting, illustration, print, collage and renders.
+Inkling 2 Mini treats the input as a creative brief, not an exhaustive list of allowed details. Relevant unspecified traits—appearance, clothing, pose, materials, setting, light, palette, composition and typography—are creative axes. Open briefs usually use 2–5 meaningful variation groups, within eight rules total; dependent choices stay bundled to avoid contradictory combinations. A specified photograph stays photographic, but an unspecified medium can explore photography, painting, illustration, print, collage and renders.
 
 Cache keys include schema, template contents, prompt model, canvas, temperature and input, so edited instructions automatically select a new cache key. Cache hits are revalidated. Invalid fresh output receives one repair attempt before a clear error. The example in `templates/system_prompt.txt` keeps its requested ceramic canister and exact headline fixed, with seven alternatives each for medium/treatment, layout/viewpoint/typography, vessel appearance, and setting/light.
 
@@ -190,9 +180,9 @@ Generation metadata always records:
 
 ```json
 {
-  "model": "flux3-image-klein",
-  "steps": 16,
-  "guidance": null,
+  "model": "qwen-image-2.1-turbo",
+  "steps": 8,
+  "guidance": 1.0,
   "quantize": 4
 }
 ```
@@ -208,35 +198,45 @@ uv run pytest -q
 
 Tests mock LM Studio and mflux. Hardware smoke tests require the provisioned checkpoint and working Metal access.
 
+Queue browser checks use real generated pages, HTTP/SSE endpoints, and a temporary queue; only the inference child is replaced. No live queue or models are touched:
+
 ```bash
-uv run python scripts/verify_flux3.py --mode corpus
-uv run python scripts/verify_flux3.py --mode e2e
+uv run playwright install chromium
+RUN_BROWSER_TESTS=1 uv run pytest tests/test_queue_panel_browser.py -q
 ```
 
-The corpus generates 12 requests twice; inspect its saved samples for semantic coherence. E2E runs two uncached Qwen → FLUX q4 → SeedVR2 cycles at 864×1152, recording dimensions, memory and LM Studio state. Outputs are in `generated/verification/`. These checks are opt-in and use local inference. Worker heartbeats keep long tasks observable; `PROMPT_GEN_WORKER_TIMEOUT` controls process-polling intervals, not a generation deadline. Web and CLI batches have no overall time limit by default. Cancel stuck work from the queue; heartbeats do not prove useful inference progress. Callers that explicitly supply a finite `Worker(task_timeout=...)` still get a deadline, reported as a timeout failure rather than user cancellation.
+To use installed Google Chrome instead of downloading Chromium, set `PLAYWRIGHT_CHANNEL=chrome`. Browser checks are opt-in; normal `pytest` runs skip them.
+
+```bash
+uv run python scripts/verify_qwen_image.py --mode checkpoint
+uv run python scripts/verify_qwen_image.py --mode corpus
+uv run python scripts/verify_qwen_image.py --mode e2e
+```
+
+The corpus generates 12 requests twice; inspect its saved samples for semantic coherence. E2E runs two uncached Inkling 2 Mini → Qwen-Image 2.1 Turbo q4 → SeedVR2 cycles at 864×1152, recording dimensions, memory and LM Studio state. Outputs are in `generated/verification/`. These checks are opt-in and use local inference. Worker heartbeats keep long tasks observable; `PROMPT_GEN_WORKER_TIMEOUT` controls process-polling intervals, not a generation deadline. Web and CLI batches have no overall time limit by default. Cancel stuck work from the queue; heartbeats do not prove useful inference progress. Callers that explicitly supply a finite `Worker(task_timeout=...)` still get a deadline, reported as a timeout failure rather than user cancellation.
 
 Worker failures retain the exit code/signal, any reported task error, and a bounded stderr tail (20 entries, up to 1024 characters each). Progress output, oversized lines and invalid UTF-8 cannot hide the final native error. Process termination and stderr-reader cleanup use bounded waits.
 
-Measured results and remaining acceptance limits: [verification report](docs/flux3-verification.md).
+Turbo Q4 on M4 Max / 36 GiB (2026-12-17): one 864×1152 image took 57.8 s, including model loading, with a 23.50 GB MLX active peak. The renderer temporarily targets 1 GiB of reusable MLX cache (not a cap on active memory). Long batches and combined SeedVR2 operation were not benchmarked. Historical FLUX results only: [verification report](docs/flux3-verification.md).
 
 ## Troubleshooting
 
 **LM Studio unreachable** — Start its local server and ensure the base URL is `http://localhost:1234/v1`.
 
-**Qwen not available** — Install/load `qwen3.8-27b-splash`. Confirm with `lms ps`.
+**Inkling 2 Mini not available** — Install/load `thinkingmachines/inkling-2-mini`. Confirm with `lms ps`.
 
 **Image generation refuses to start** — Confirm `lms` is on `PATH` and `lms unload --all` succeeds.
 
-**FLUX 3 checkpoint missing** — Run the q4 provisioning command or set `PROMPT_GEN_IMAGE_MODEL_PATH`.
+**Qwen-Image 2.1 Turbo checkpoint missing** — Run the q4 provisioning command or set `PROMPT_GEN_IMAGE_MODEL_PATH`.
 
 **Out of memory** — Reduce dimensions and enable deferred enhancement. SeedVR2 tiling affects enhancement only.
 
-**Leaked semaphore warning** — Indicates shutdown cleanup, not proof of a GPU memory leak. Inspect the task's exit code/signal, recent stderr and `[image-memory]` records. Also check whether another LM Studio client reloaded Qwen during image work.
+**Leaked semaphore warning** — Indicates shutdown cleanup, not proof of a GPU memory leak. Inspect the task's exit code/signal, recent stderr and `[image-memory]` records. Also check whether another LM Studio client reloaded Inkling 2 Mini during image work.
 
 **Invalid grammar JSON** — Retry with `--no-cache`; inspect the cached raw LM response.
 
 ## Credits
 
-- [FLUX 3 Image Klein](https://huggingface.co/black-forest-labs/flux-3-image-klein) by Black Forest Labs
+- [Qwen-Image 2.1 Turbo](https://huggingface.co/Inkling 2 Mini/Qwen-Image-2.1-Turbo) by the Inkling 2 Mini team
 - [mflux](https://github.com/filipstrand/mflux) by Filip Strand
 - [Tracery](https://github.com/galaxykate/tracery)

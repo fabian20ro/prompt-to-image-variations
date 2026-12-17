@@ -61,10 +61,10 @@ def mflux_package_metadata(monkeypatch):
     monkeypatch.setattr(metadata, "version", lambda name: "0.24.0" if name == "mflux" else original(name))
 
 
-def test_creation_cannot_overwrite_captions_in_existing_flux_run(tmp_path):
+def test_creation_cannot_overwrite_captions_in_existing_turbo_run(tmp_path):
     from pipeline import PipelineExecutor
     metadata = tmp_path / "image.metaprompt.json"
-    metadata.write_text(json.dumps({"model": "flux3-image-klein", "count": 1}))
+    metadata.write_text(json.dumps({"model": "qwen-image-2.1-turbo", "count": 1}))
     prompt = tmp_path / "image_0.txt"
     prompt.write_text("Original caption")
     result = PipelineExecutor().run_from_grammar_text('{"origin":["New caption"]}', output_dir=tmp_path, resume=True)
@@ -86,12 +86,12 @@ def test_invalid_canvas_fails_before_inference_or_run_files(monkeypatch, tmp_pat
     assert not output.exists()
 
 
-def test_existing_flux_run_keeps_canvas_and_records_current_render_contract(monkeypatch, tmp_path):
+def test_existing_turbo_run_keeps_canvas_and_records_current_render_contract(monkeypatch, tmp_path):
     from pipeline import PipelineExecutor
     from types import SimpleNamespace
     monkeypatch.setattr("pipeline.paths", SimpleNamespace(prompts_dir=tmp_path.parent))
     metadata = tmp_path / "image.metaprompt.json"
-    metadata.write_text(json.dumps({"model": "flux3-image-klein", "count": 1,
+    metadata.write_text(json.dumps({"model": "qwen-image-2.1-turbo", "count": 1,
                                    "image_generation": {"width": 1024, "height": 768, "seed": 321}}))
     (tmp_path / "image_0.txt").write_text("Studio photograph of a cup.")
     result = PipelineExecutor().generate_all_images(tmp_path.name, images_per_prompt=0)
@@ -99,7 +99,7 @@ def test_existing_flux_run_keeps_canvas_and_records_current_render_contract(monk
     image = json.loads(metadata.read_text())["image_generation"]
     assert (image["width"], image["height"]) == (1024, 768)
     assert image["seed"] == 321
-    assert image["mflux_version"] == "0.24.0" and image["variant"] == "distilled-noCFG"
+    assert image["mflux_version"] == "0.24.0" and image["variant"] == "turbo"
     from cli import main
     from click.testing import CliRunner
     result = CliRunner().invoke(main, ["--from-prompts", str(tmp_path), "--generate-images", "--images-per-prompt", "0"])
@@ -113,7 +113,7 @@ def test_visible_literal_punctuation_survives_grammar_cleaning_and_expansion(mon
     grammar = {"origin": ['Photograph of a sign reading "L’été \\#1 \\[OPEN\\]" in a #color# frame.'],
                "color": ["red", "blue", "green", "white", "black"]}
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "qwen3.8-27b-splash", "loaded_instances": [1]}]}
+    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [1]}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     reply = Mock()
     reply.json.return_value = {"output": [{"type": "message", "content": "Here is the grammar:\n" + json.dumps(grammar, ensure_ascii=False)}]}
@@ -133,7 +133,7 @@ def test_visible_literal_punctuation_survives_grammar_cleaning_and_expansion(mon
 @pytest.mark.parametrize("literal", ["#1", r"\#1"])
 def test_repeated_quoted_user_text_is_escaped_only_once(monkeypatch, literal):
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "qwen3.8-27b-splash", "loaded_instances": [1]}]}
+    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [1]}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     reply = Mock()
     reply.json.return_value = {"output": [{"type": "message", "content": json.dumps({
@@ -145,7 +145,7 @@ def test_repeated_quoted_user_text_is_escaped_only_once(monkeypatch, literal):
     assert all('"#1"' in sample for sample in run_tracery(grammar, 7))
 
 
-def test_imported_caption_run_records_renderer_without_claiming_qwen(monkeypatch, tmp_path):
+def test_imported_caption_run_records_renderer_without_claiming_inkling(monkeypatch, tmp_path):
     from pipeline import PipelineExecutor
     from types import SimpleNamespace
     monkeypatch.setattr("pipeline.paths", SimpleNamespace(generated_dir=tmp_path))
@@ -154,16 +154,16 @@ def test_imported_caption_run_records_renderer_without_claiming_qwen(monkeypatch
     assert result.success
     meta = json.loads((output / "image.metaprompt.json").read_text())
     assert meta["image_generation"]["mflux_version"] == "0.24.0"
-    assert meta["image_generation"]["variant"] == "distilled-noCFG"
+    assert meta["image_generation"]["variant"] == "turbo"
     assert meta["prompt_model"] is None
-    assert meta["prompt_schema"] == "flux3-caption-v1"
+    assert meta["prompt_schema"] == "qwen-image-2.1-turbo-caption-v1"
     assert "Generated: 0 / 0 images" in (output / "image_gallery.html").read_text()
 
 
-def test_qwen_configuration_errors_are_not_retried(monkeypatch):
+def test_inkling_configuration_errors_are_not_retried(monkeypatch):
     import requests
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "qwen3.8-27b-splash", "loaded_instances": []}]}
+    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": []}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     response = requests.Response()
     response.status_code = 400
@@ -189,14 +189,14 @@ def test_only_enhancement_exposes_tiling_controls():
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
-def test_cli_passes_canvas_and_server_to_qwen_and_records_provenance(monkeypatch, tmp_path, dry_run):
+def test_cli_passes_canvas_and_server_to_inkling_and_records_provenance(monkeypatch, tmp_path, dry_run):
     from click.testing import CliRunner
     from cli import main
     from types import SimpleNamespace
     monkeypatch.setattr("pipeline.paths", SimpleNamespace(generated_dir=tmp_path))
     grammar = {"origin": ["Photograph of a #color# cup."], "color": ["red", "blue", "green", "white", "black"]}
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "qwen3.8-27b-splash", "loaded_instances": [1]}]}
+    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [1]}]}
     get = Mock(return_value=inventory)
     monkeypatch.setattr("requests.get", get)
     response = Mock()
@@ -215,12 +215,12 @@ def test_cli_passes_canvas_and_server_to_qwen_and_records_provenance(monkeypatch
     assert "TARGET CANVAS: 1024:768" in post.call_args.kwargs["json"]["input"]
     if not dry_run:
         meta = json.loads((tmp_path / "run" / "image.metaprompt.json").read_text())
-        assert meta["prompt_model"] == "qwen3.8-27b-splash"
-        assert meta["prompt_schema"] == "flux3-caption-v1"
+        assert meta["prompt_model"] == "thinkingmachines/inkling-2-mini"
+        assert meta["prompt_schema"] == "qwen-image-2.1-turbo-caption-v1"
         image = meta["image_generation"]
         assert (image["width"], image["height"]) == (1024, 768)
-        assert image["model"] == "flux3-image-klein"
-        assert image["steps"] == 16 and image["guidance"] is None
+        assert image["model"] == "qwen-image-2.1-turbo"
+        assert image["steps"] == 8 and image["guidance"] == 1.0
         assert image["quantize"] == 4 and image["mflux_version"] == "0.24.0"
 
 
@@ -253,12 +253,13 @@ def test_invalid_regeneration_preserves_existing_images(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("operation", ["existing", "single", "all", "new"])
-def test_pipeline_rejects_legacy_run_without_mutation(monkeypatch, tmp_path, operation):
+@pytest.mark.parametrize("legacy_model", ["ernie-image-turbo", "flux3-image-klein"])
+def test_pipeline_rejects_legacy_run_without_mutation(monkeypatch, tmp_path, operation, legacy_model):
     from pipeline import PipelineExecutor
     from types import SimpleNamespace
     monkeypatch.setattr("pipeline.paths", SimpleNamespace(prompts_dir=tmp_path.parent))
     metadata = tmp_path / "image.metaprompt.json"
-    original = json.dumps({"prefix": "image", "model": "ernie-image-turbo", "count": 1})
+    original = json.dumps({"prefix": "image", "model": legacy_model, "count": 1})
     metadata.write_text(original)
     (tmp_path / "image_0.txt").write_text("Original caption")
     executor = PipelineExecutor()
@@ -286,17 +287,30 @@ def test_renderer_rejects_unquantized_checkpoint_before_loading(monkeypatch, tmp
         generate_image("A photograph", tmp_path / "image.png", width=512, height=512)
 
 
-def test_checkpoint_requires_tokenizer_data_before_loading(monkeypatch, tmp_path):
-    from config import settings
-    from dataclasses import replace
-    from image_generator import generate_image
+@pytest.fixture
+def turbo_checkpoint(tmp_path):
+    (tmp_path / "model_index.json").write_text(json.dumps({
+        "_class_name": "QwenImage21Pipeline",
+        "sample_sigmas": [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568],
+    }))
     for component in ("transformer", "text_encoder", "vae"):
         directory = tmp_path / component
         directory.mkdir()
         (directory / "0.safetensors").write_bytes(b"external weights")
         (directory / "model.safetensors.index.json").write_text(json.dumps({
             "metadata": {"quantization_level": "4"}, "weight_map": {"weight": "0.safetensors"}}))
-    (tmp_path / "text_encoder" / "tokenizer_config.json").write_text("{}")
+    (tmp_path / "processor").mkdir()
+    (tmp_path / "processor" / "chat_template.jinja").write_text("{{ messages }}")
+    (tmp_path / "processor" / "tokenizer_config.json").write_text("{}")
+    (tmp_path / "processor" / "tokenizer.json").write_text("{}")
+    return tmp_path
+
+
+def test_checkpoint_requires_tokenizer_data_before_loading(monkeypatch, tmp_path, turbo_checkpoint):
+    from config import settings
+    from dataclasses import replace
+    from image_generator import generate_image
+    (turbo_checkpoint / "processor" / "tokenizer.json").unlink()
     monkeypatch.setattr(settings, "image_generation", replace(settings.image_generation, model_path=tmp_path))
     monkeypatch.setattr("subprocess.run", Mock(side_effect=AssertionError("Do not unload yet")))
     with pytest.raises(ValueError, match="tokenizer"):
@@ -308,7 +322,7 @@ def test_grammar_repairs_invalid_reply_once_and_revalidates_cache(monkeypatch, t
     monkeypatch.setattr("grammar_generator.CACHE_DIR", tmp_path)
     (tmp_path / f"{hash_prompt('Teapot')}.tracery.json").write_text('{"origin":["#missing#"]}')
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "qwen3.8-27b-splash", "loaded_instances": [1]}]}
+    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [1]}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     valid = {"origin": ["Photograph of a #color# teapot."], "color": ["red", "blue", "green", "white", "black"]}
     replies = []
@@ -349,7 +363,7 @@ def test_expansion_rejects_actions_instead_of_silently_losing_layout():
         run_tracery(json.dumps({"origin": ['A box. [{"bbox":[0,0,1000,1000]}]']}), 1)
 
 
-def test_renderer_rejects_non_flux_dimensions_before_loading(tmp_path):
+def test_renderer_rejects_invalid_dimensions_before_loading(tmp_path):
     from image_generator import generate_image
     with pytest.raises(ValueError, match="multiples of 16"):
         generate_image("A photograph", tmp_path / "image.png", width=520, height=512)
@@ -359,7 +373,7 @@ def test_cached_grammar_is_specific_to_canvas_and_preserves_visible_quotes(monke
     grammar = {"origin": ['Studio photograph. A sign reads “L’été”. #detail#.'],
                "detail": ["Oak frame", "Pine frame", "Steel frame", "Copper frame", "Bronze frame"]}
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "qwen3.8-27b-splash", "loaded_instances": [{"id": "qwen3.8-27b-splash"}]}]}
+    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}]}]}
     reply = Mock()
     reply.json.return_value = {"output": [{"type": "message", "content": json.dumps(grammar)}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
@@ -374,7 +388,7 @@ def test_cached_grammar_is_specific_to_canvas_and_preserves_visible_quotes(monke
     assert "TARGET CANVAS: 768:1024" in post.call_args.kwargs["json"]["input"]
 
 
-def test_local_flux_render_uses_distilled_sampling_and_saves_image(monkeypatch, tmp_path):
+def test_local_qwen_render_uses_turbo_sampling_and_saves_image(monkeypatch, tmp_path, turbo_checkpoint):
     import sys
     import weakref
     from types import SimpleNamespace
@@ -383,46 +397,39 @@ def test_local_flux_render_uses_distilled_sampling_and_saves_image(monkeypatch, 
     from config import settings
     from image_generator import generate_image, clear_model_cache
 
-    for component in ("transformer", "text_encoder", "vae"):
-        directory = tmp_path / component
-        directory.mkdir()
-        (directory / "0.safetensors").write_bytes(b"fake external weights")
-        (directory / "model.safetensors.index.json").write_text(json.dumps({
-            "metadata": {"quantization_level": "4"}, "weight_map": {"weight": "0.safetensors"}}))
-    (tmp_path / "text_encoder" / "tokenizer_config.json").write_text("{}")
-    (tmp_path / "text_encoder" / "tokenizer.json").write_text("{}")
-    monkeypatch.setattr(settings, "image_generation", replace(settings.image_generation, model_path=tmp_path))
+    monkeypatch.setattr(settings, "image_generation", replace(settings.image_generation, model_path=turbo_checkpoint))
     events = []
     models = []
     allocator_buffers = []
     monkeypatch.setitem(sys.modules, "mlx.core", SimpleNamespace(clear_cache=allocator_buffers.clear))
     monkeypatch.setattr("shutil.which", lambda name: "/usr/local/bin/lms")
     monkeypatch.setattr("subprocess.run", lambda *a, **k: (events.append("unload") or SimpleNamespace(returncode=0)))
-    class Flux:
+    class QwenTurbo:
         def __init__(self, **kwargs):
             assert events[-1] == "unload"
             assert all(ref() is None for ref in models)
             models.append(weakref.ref(self))
             assert kwargs["model_path"] == str(tmp_path)
+            assert kwargs["model_config"] == "turbo"
             assert kwargs["quantize"] is None
         def generate_image(self, **kwargs):
             allocator_buffers.append("allocated")
-            assert kwargs["num_inference_steps"] == 16
-            assert "guidance" not in kwargs
+            assert kwargs["num_inference_steps"] == 8
+            assert kwargs["guidance"] == 1.0
             return SimpleNamespace(save=lambda **k: Image.new("RGB", (512, 512)).save(k["path"]))
     monkeypatch.setitem(sys.modules, "mflux.models.common.config", SimpleNamespace(
-        ModelConfig=SimpleNamespace(flux3_image_klein=lambda: "distilled")))
-    monkeypatch.setitem(sys.modules, "mflux.models.flux3.variants", SimpleNamespace(Flux3Klein=Flux))
+        ModelConfig=SimpleNamespace(qwen_image_21_turbo=lambda: "turbo")))
+    monkeypatch.setitem(sys.modules, "mflux.models.qwen21.variants.txt2img.qwen_image_21", SimpleNamespace(QwenImage21=QwenTurbo))
     clear_model_cache()
     output = generate_image("Studio photograph of a teapot.", tmp_path / "test.png", seed=42, width=512, height=512)
     assert Image.open(output).size == (512, 512)
     saved = json.loads(output.with_suffix(".generation.json").read_text())
     assert saved["seed"] == 42 and saved["prompt"] == "Studio photograph of a teapot."
-    assert saved["model"] == "flux3-image-klein" and saved["quantize"] == 4
+    assert saved["model"] == "qwen-image-2.1-turbo" and saved["quantize"] == 4
     from image_enhancer import enhance_image, clear_enhancer_cache
     class Enhancer:
         def __init__(self, **kwargs):
-            assert all(ref() is None for ref in models), "Release FLUX before SeedVR2"
+            assert all(ref() is None for ref in models), "Release Qwen-Image before SeedVR2"
             assert not allocator_buffers, "Release MLX cached buffers before SeedVR2"
             models.append(weakref.ref(self))
         def generate_image(self, **kwargs):
@@ -439,15 +446,15 @@ def test_local_flux_render_uses_distilled_sampling_and_saves_image(monkeypatch, 
     run = tmp_path / "run"
     run.mkdir()
     monkeypatch.setattr("pipeline.paths", SimpleNamespace(prompts_dir=tmp_path))
-    (run / "image.metaprompt.json").write_text(json.dumps({"model": "flux3-image-klein", "image_generation": {
+    (run / "image.metaprompt.json").write_text(json.dumps({"model": "qwen-image-2.1-turbo", "image_generation": {
         "seed": 100, "images_per_prompt": 2, "width": 512, "height": 512}}))
     (run / "image_1.txt").write_text("A cup")
     assert PipelineExecutor().generate_single_image("run", 1, 1).success
     assert json.loads((run / "image_1_1.generation.json").read_text())["seed"] == 103
     def inventory(*args, **kwargs):
-        assert all(ref() is None for ref in models), "Release image models before Qwen"
+        assert all(ref() is None for ref in models), "Release image models before Inkling 2 Mini"
         response = Mock()
-        response.json.return_value = {"models": [{"key": "qwen3.8-27b-splash", "loaded_instances": [1]}]}
+        response.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [1]}]}
         return response
     monkeypatch.setattr("requests.get", inventory)
     response = Mock()
@@ -459,12 +466,12 @@ def test_local_flux_render_uses_distilled_sampling_and_saves_image(monkeypatch, 
     clear_enhancer_cache()
 
 
-def test_qwen_generates_expandable_captions_without_reasoning(monkeypatch):
+def test_inkling_generates_expandable_captions_without_reasoning(monkeypatch):
     grammar = {"origin": ["Studio photograph of a #subject#."],
                "subject": ["cup", "teapot", "vase", "bowl", "plate", "jug", "saucer"]}
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "qwen3.8-27b-splash",
-                                               "loaded_instances": [{"id": "qwen3.8-27b-splash"}]}]}
+    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini",
+                                               "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}]}]}
     reply = Mock()
     reply.json.return_value = {"output": [{"type": "message", "content": json.dumps(grammar)}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
@@ -475,5 +482,5 @@ def test_qwen_generates_expandable_captions_without_reasoning(monkeypatch):
 
     assert not cached
     assert all(text.startswith("Studio photograph of a ") for text in run_tracery(result, 7))
-    assert post.call_args.kwargs["json"]["model"] == "qwen3.8-27b-splash"
+    assert post.call_args.kwargs["json"]["model"] == "thinkingmachines/inkling-2-mini"
     assert post.call_args.kwargs["json"]["reasoning"] == "off"
