@@ -99,6 +99,7 @@ class QueueManager:
 
             self._notify("queue_updated", {
                 "pending_count": len(state.pending),
+                "completed_count": len(state.completed),
                 "current": state.current_task.model_dump(mode='json') if state.current_task else None,
             })
 
@@ -202,6 +203,12 @@ class QueueManager:
                     "result": result,
                 })
 
+                self._notify("queue_updated", {
+                    "pending_count": len(state.pending),
+                    "completed_count": len(state.completed),
+                    "current": state.current_task.model_dump(mode='json') if state.current_task else None,
+                })
+
     def fail_task(self, task_id: str, error: str) -> None:
         """Mark a task as failed.
 
@@ -227,6 +234,12 @@ class QueueManager:
                 self._notify("task_failed", {
                     "task_id": task_id,
                     "error": error,
+                })
+
+                self._notify("queue_updated", {
+                    "pending_count": len(state.pending),
+                    "completed_count": len(state.completed),
+                    "current": state.current_task.model_dump(mode='json') if state.current_task else None,
                 })
 
     def cancel_task(self, task_id: str) -> bool:
@@ -286,6 +299,7 @@ class QueueManager:
                 self._notify("queue_cleared", {"count": count})
                 self._notify("queue_updated", {
                     "pending_count": len(state.pending),
+                    "completed_count": len(state.completed),
                     "current": state.current_task.model_dump(mode='json') if state.current_task else None,
                 })
 

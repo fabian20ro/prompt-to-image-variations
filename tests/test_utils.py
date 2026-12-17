@@ -103,6 +103,16 @@ class TestUtils:
         count = count_images_in_run(temp_dir)
         assert count == 3
 
+    def test_count_images_in_run_explicit_prefix_overrides_metadata(self, temp_dir):
+        """An explicitly supplied prefix is honored instead of the auto-detected one."""
+        (temp_dir / "test.metaprompt.json").write_text(json.dumps({"prefix": "test"}))
+        (temp_dir / "test_0_0.png").write_text("fake image")
+        (temp_dir / "test_0_1.png").write_text("fake image")
+        (temp_dir / "other_0_0.png").write_text("fake image")
+
+        assert count_images_in_run(temp_dir) == 2
+        assert count_images_in_run(temp_dir, prefix="other") == 1
+
     def test_get_prompts_from_run_filtering(self, temp_dir):
         """Test that non-prompt files are filtered out."""
         (temp_dir / "test.metaprompt.json").write_text(json.dumps({"prefix": "test"}))
@@ -429,6 +439,35 @@ class TestUtils:
         # lex: "cat_...9_0.png" vs "cat_...10_1.png": at position of 9 vs 1, '9'>'1', so
         # "cat_20240115_143022_10_1.png" is lex-smallest.
         assert archive["first_image"].name == "cat_20240115_143022_10_1.png"
+
+    def test_scan_flat_archives_round_trips_prefixes_with_underscores(self, temp_dir):
+        """Test scan_flat_archives recovers multi-word prefixes containing underscores.
+
+        backup_run names flat files {prefix}_{timestamp}_{promptIdx}_{imgIdx}.png
+        where prefix comes from run metadata and may contain underscores (e.g.
+        "my_cat", like the "camera_study" prefix used elsewhere in the suite).
+        The scanner must capture the full prefix, not only its first
+        underscore-delimited token, or archives would be grouped under a
+        truncated prefix and displayed in the gallery as the wrong archive.
+        """
+        saved_dir = temp_dir / "saved"
+        saved_dir.mkdir()
+
+        img = Image.new('RGB', (10, 10), color='purple')
+        img.save(saved_dir / "my_cat_20240115_143022_0_0.png")
+        img.save(saved_dir / "my_cat_20240115_143022_0_1.png")
+
+        result = scan_flat_archives(saved_dir)
+        assert len(result) == 1
+        archive = result[0]
+        assert archive["prefix"] == "my_cat"
+        assert archive["timestamp"] == "20240115_143022"
+        assert archive["image_count"] == 2
+        assert {p.name for p in archive["images"]} == {
+            "my_cat_20240115_143022_0_0.png",
+            "my_cat_20240115_143022_0_1.png",
+        }
+        assert archive["first_image"].name == "my_cat_20240115_143022_0_0.png"
 
     def test_backup_run_embeds_image_generation_settings(self, temp_dir):
         """Test backup_run embeds image generation settings in PNG text chunks."""

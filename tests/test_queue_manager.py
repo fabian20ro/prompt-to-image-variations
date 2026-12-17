@@ -134,6 +134,64 @@ class TestQueueManager:
         assert state.completed[0].status == TaskStatus.FAILED
         assert state.completed[0].error == "Something went wrong"
 
+    def test_complete_task_emits_task_completed_event(self, queue_path):
+        """complete_task should emit a task_completed event carrying the task id and result."""
+        qm = QueueManager(queue_path)
+        events = []
+
+        def listener(event, data):
+            events.append((event, data))
+
+        qm.add_listener(listener)
+        task = qm.add_task(TaskType.GENERATE_IMAGE, {"run_id": "test"})
+        qm.get_next_task()
+
+        # Ignore notifications from add/get.
+        events.clear()
+
+        qm.complete_task(task.id, {"generated": 5})
+
+        # Two events: task_completed carrying the outcome, then queue_updated
+        # carrying fresh counts with current=None.
+        assert len(events) == 2
+        assert events[0][0] == "task_completed"
+        assert events[0][1]["task_id"] == task.id
+        assert events[0][1]["result"] == {"generated": 5}
+        assert events[1][0] == "queue_updated"
+        assert events[1][1]["pending_count"] == 0
+        assert events[1][1]["completed_count"] == 1
+        assert events[1][1]["current"] is None
+        assert set(events[1][1]) == {"pending_count", "completed_count", "current"}
+
+    def test_fail_task_emits_task_failed_event(self, queue_path):
+        """fail_task should emit a task_failed event carrying the task id and error text."""
+        qm = QueueManager(queue_path)
+        events = []
+
+        def listener(event, data):
+            events.append((event, data))
+
+        qm.add_listener(listener)
+        task = qm.add_task(TaskType.GENERATE_IMAGE, {"run_id": "test"})
+        qm.get_next_task()
+
+        # Ignore notifications from add/get.
+        events.clear()
+
+        qm.fail_task(task.id, "Something went wrong")
+
+        # Two events: task_failed carrying the error, then queue_updated
+        # carrying fresh counts with current=None.
+        assert len(events) == 2
+        assert events[0][0] == "task_failed"
+        assert events[0][1]["task_id"] == task.id
+        assert events[0][1]["error"] == "Something went wrong"
+        assert events[1][0] == "queue_updated"
+        assert events[1][1]["pending_count"] == 0
+        assert events[1][1]["completed_count"] == 1
+        assert events[1][1]["current"] is None
+        assert set(events[1][1]) == {"pending_count", "completed_count", "current"}
+
     def test_complete_task_caps_completed_history(self, queue_path):
         """The completed history should retain only the newest 50 tasks, newest first."""
         qm = QueueManager(queue_path)
@@ -323,8 +381,9 @@ class TestQueueManager:
         # Complete task
         qm.complete_task(task.id, {"result": "ok"})
 
-        assert len(events) == 3
+        assert len(events) == 4
         assert events[2][0] == "task_completed"
+        assert events[3][0] == "queue_updated"
 
     def test_listener_exception_does_not_block_other_listeners(self, queue_path):
         """A failing listener should not prevent other listeners from receiving events."""
@@ -479,6 +538,95 @@ class TestQueueManager:
         assert state.current_task.status == TaskStatus.RUNNING
         assert len(state.completed) == original_completed_count  # no completed entry added
         assert len(events) == 0  # no spurious event emitted
+
+    def test_fail_task_wrong_id_is_noop(self, queue_path):
+        """fail_task should not mutate state or emit events when the task id doesn't match."""
+        qm = QueueManager(queue_path)
+        events = []
+
+        def listener(event, data):
+            events.append((event, data))
+
+        qm.add_listener(listener)
+        task = qm.add_task(TaskType.GENERATE_IMAGE, {"run_id": "test"})
+        qm.get_next_task()
+
+        # Ignore notifications from add/get.
+        events.clear()
+
+        qm.fail_task("nonexistent-id", "boom")
+
+        state = qm.get_state()
+        assert state.current_task is not None  # current task unchanged
+        assert state.current_task.id == task.id
+        assert state.current_task.status == TaskStatus.RUNNING
+        assert state.current_task.error is None  # no error written onto the running task
+        assert len(state.completed) == 0  # no completed entry added
+        assert len(events) == 0  # no spurious task_failed event emitted
+
+
+    def test_add_task_emits_queue_updated_with_completed_count(self, queue_path):
+        """add_task's queue_updated event should include completed_count for a full queue snapshot."""
+        qm = QueueManager(queue_path)
+        events = []
+
+        def listener(event, data):
+            events.append((event, data))
+
+        qm.add_listener(listener)
+
+        # Seed two completed tasks: add, start, complete each.
+        first = qm.add_task(TaskType.GENERATE_IMAGE, {"run_id": "t1"})
+        qm.get_next_task()
+        qm.complete_task(first.id, {"result": "ok"})
+        second = qm.add_task(TaskType.GENERATE_IMAGE, {"run_id": "t2"})
+        qm.get_next_task()
+        qm.complete_task(second.id, {"result": "ok"})
+
+        state = qm.get_state()
+        assert len(state.completed) == 2
+        assert len(state.pending) == 0
+        assert state.current_task is None
+
+        events.clear()
+        qm.add_task(TaskType.GENERATE_IMAGE, {"run_id": "t3"})
+
+        assert len(events) == 1
+        event, data = events[0]
+        assert event == "queue_updated"
+        assert data["completed_count"] == 2
+        assert data["pending_count"] == 1
+        assert data["current"] is None
+        # The payload carries exactly the three snapshot keys; none renamed or removed.
+        assert set(data) == {"pending_count", "completed_count", "current"}
+
+    def test_clear_pending_emits_queue_updated_with_completed_count(self, queue_path):
+        """clear_pending's queue_updated event should also carry completed_count."""
+        qm = QueueManager(queue_path)
+        events = []
+
+        def listener(event, data):
+            events.append((event, data))
+
+        qm.add_listener(listener)
+
+        # Seed one completed task, then two pending tasks.
+        done = qm.add_task(TaskType.GENERATE_IMAGE, {"run_id": "t1"})
+        qm.get_next_task()
+        qm.complete_task(done.id, {"result": "ok"})
+        qm.add_task(TaskType.GENERATE_IMAGE, {"run_id": "t2"})
+        qm.add_task(TaskType.GENERATE_IMAGE, {"run_id": "t3"})
+
+        events.clear()
+        qm.clear_pending()
+
+        queue_updated = [data for event, data in events if event == "queue_updated"]
+        assert len(queue_updated) == 1
+        data = queue_updated[0]
+        assert data["pending_count"] == 0
+        assert data["completed_count"] == 1
+        assert data["current"] is None
+        assert set(data) == {"pending_count", "completed_count", "current"}
 
 
 class TestGetTask:

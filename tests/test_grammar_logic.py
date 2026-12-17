@@ -311,6 +311,36 @@ def test_hash_prompt_differentiates_similar_prompts():
     assert h_short != h_long and len(h_short) == len(h_long) == 12
 
 
+def test_hash_prompt_binds_temperature():
+    """Changing the sampling temperature must change the cache hash.
+
+    The grammar cache key includes the sampling temperature because it
+    changes the generated grammar: a grammar cached at one temperature
+    must not be reused for another (a new generation, not a cache hit).
+    """
+    h_default = hash_prompt("a cat")
+    h_cold = hash_prompt("a cat", temperature=0.3)
+    h_hot = hash_prompt("a cat", temperature=1.2)
+    assert h_default != h_cold
+    assert h_default != h_hot
+    assert h_cold != h_hot
+
+
+def test_hash_prompt_binds_canvas_dimensions():
+    """Changing the canvas width or height must change the cache hash.
+
+    The grammar cache key includes the canvas dimensions because a grammar
+    generated for one canvas must not be reused for another: a new canvas
+    is a new generation, not a cache hit.
+    """
+    h_default = hash_prompt("a cat")
+    h_wide = hash_prompt("a cat", width=1152)
+    h_tall = hash_prompt("a cat", height=864)
+    assert h_default != h_wide
+    assert h_default != h_tall
+    assert h_wide != h_tall
+
+
 # ---------------------------------------------------------------------------
 # get_system_prompt — explicit path, non-default location
 # ---------------------------------------------------------------------------

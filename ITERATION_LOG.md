@@ -556,3 +556,7 @@ Real offline renders: 512² success, then 864×1152 in 57.79 s at 23.50 GB activ
 ### [2026-12-17] Inkling 2 Mini prompt writer
 
 Switched LM Studio default to thinkingmachines/inkling-2-mini; Qwen-Image Turbo renderer unchanged. Verified real uncached request at 8192 context with reasoning off: six variable rules with seven choices each, exact title retained in seven expansions. Restored initially unloaded state. 237 targeted tests, Ruff and whitespace passed.
+
+### [2026-12-17] Prepared combined queue and Turbo migration PR
+
+Integrated origin/master at 1bc3cee, preserved both worker progress tests, adapted new provenance tests and restored initial progress width for gallery updates. Isolated suite: 1210 passed; 24 browser checks passed separately. Inkling caption instructions align with the Turbo examples; no comparative visual benchmark.
