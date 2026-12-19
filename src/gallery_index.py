@@ -17,6 +17,31 @@ from html_components import (
 )
 
 
+def active_collections(prompts_dir: Path) -> list[dict]:
+    # Scan active runs
+    active_runs = []
+    if prompts_dir.exists():
+        for run_dir in prompts_dir.iterdir():
+            if not run_dir.is_dir():
+                continue
+
+            # Check if directory name matches timestamp pattern
+            if not re.match(r'^\d{8}_\d{6}_', run_dir.name):
+                continue
+
+            run_info = _extract_run_info(run_dir, is_archive=False)
+            if run_info:
+                active_runs.append(run_info)
+
+    return sorted(active_runs, key=lambda x: x["timestamp"], reverse=True)
+
+
+def collection_cards(runs: list[dict], interactive: bool = True) -> str:
+    return "\n".join(_build_card_html(run, interactive) for run in runs) or (
+        '<p class="empty">No galleries found. Generate some images first!</p>'
+    )
+
+
 def generate_master_index(generated_dir: Path, interactive: bool = False) -> Path:
     """
     Scan generated/prompts/ for all run directories and create
@@ -33,20 +58,7 @@ def generate_master_index(generated_dir: Path, interactive: bool = False) -> Pat
     saved_dir = generated_dir / "saved"
     index_path = generated_dir / "index.html"
 
-    # Scan active runs
-    active_runs = []
-    if prompts_dir.exists():
-        for run_dir in prompts_dir.iterdir():
-            if not run_dir.is_dir():
-                continue
-
-            # Check if directory name matches timestamp pattern
-            if not re.match(r'^\d{8}_\d{6}_', run_dir.name):
-                continue
-
-            run_info = _extract_run_info(run_dir, is_archive=False)
-            if run_info:
-                active_runs.append(run_info)
+    active_runs = active_collections(prompts_dir)
 
     # Scan archived runs (directory-based - legacy)
     archived_runs = []
@@ -65,7 +77,6 @@ def generate_master_index(generated_dir: Path, interactive: bool = False) -> Pat
         flat_archives = _extract_flat_archive_infos(saved_dir, interactive=interactive)
 
     # Sort by timestamp (newest first)
-    active_runs.sort(key=lambda x: x["timestamp"], reverse=True)
     archived_runs.sort(key=lambda x: x["timestamp"], reverse=True)
     flat_archives.sort(key=lambda x: x["timestamp"], reverse=True)
 
@@ -169,7 +180,8 @@ def _extract_run_info(run_dir: Path, is_archive: bool = False) -> dict | None:
         "thumbnail_file": thumbnail_file,
         "image_count": image_count,
         "prompt_count": prompt_count,
-        "grammar_revisions": grammar_revisions,
+        "has_grammar": (run_dir / f"{prefix}_grammar.json").is_file(),
+        "grammar_revisions": 0 if metadata.get("source") == "direct" else grammar_revisions,
         "model": metadata.get("model") or metadata.get("image_generation", {}).get("model") or "N/A",
         "is_archive": is_archive,
         "backup_reason": backup_reason,
@@ -234,116 +246,12 @@ def _extract_flat_archive_infos(saved_dir: Path, interactive: bool = False) -> l
     return result
 
 
+def _studio_asset(name: str) -> str:
+    return (Path(__file__).resolve().parents[1] / "templates" / name).read_text()
+
+
 def _build_generation_form() -> str:
-    """Build the new generation form HTML."""
-    return '''
-  <div class="form-section">
-    <h2>New Generation</h2>
-    <form id="generate-form">
-      <div class="form-row">
-        <div class="form-group flex-grow">
-          <label for="prompt">Prompt</label>
-          <input type="text" id="prompt" name="prompt" required placeholder="a dragon flying over mountains">
-        </div>
-        <div class="form-group">
-          <label for="prefix">Prefix</label>
-          <input type="text" id="prefix" name="prefix" value="image" placeholder="image">
-        </div>
-      </div>
-
-      <details class="settings-section" open>
-        <summary>Generation Settings</summary>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="count">Prompt Count</label>
-            <input type="number" id="count" name="count" value="50" min="1">
-          </div>
-          <div class="form-group">
-            <label for="temperature">Temperature</label>
-            <input type="number" id="temperature" name="temperature" value="0.7" step="0.1" min="0" max="2">
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group checkbox-group">
-            <label>
-              <input type="checkbox" id="no_cache" name="no_cache">
-              Force regenerate grammar (ignore cache)
-            </label>
-          </div>
-          <div class="form-group checkbox-group">
-            <label>
-              <input type="checkbox" id="enhance_tiled_vae" name="enhance_tiled_vae">
-              SeedVR2 tiled VAE (enhancement only)
-            </label>
-          </div>
-        </div>
-      </details>
-
-      <div class="form-actions">
-        <button type="submit" class="btn-primary">Start Grammar and Prompt Generation</button>
-      </div>
-    </form>
-  </div>
-
-  <div class="form-section">
-    <h2>New Gallery From Grammar</h2>
-    <form id="generate-from-grammar-form">
-      <div class="form-row">
-        <div class="form-group flex-grow">
-          <label for="grammar_title">Title</label>
-          <input type="text" id="grammar_title" name="title" placeholder="optional gallery title">
-        </div>
-        <div class="form-group">
-          <label for="grammar_prefix">Prefix</label>
-          <input type="text" id="grammar_prefix" name="prefix" value="image" placeholder="image">
-        </div>
-        <div class="form-group">
-          <label for="grammar_count">Prompt Count</label>
-          <input type="number" id="grammar_count" name="count" value="50" min="1">
-        </div>
-      </div>
-
-      <div class="form-row">
-        <div class="form-group flex-grow">
-          <label for="grammar_text">Tracery Grammar</label>
-          <textarea id="grammar_text" name="grammar" rows="12" required placeholder='{"origin": ["#subject# in #setting#"], "subject": ["cat"], "setting": ["forest"]}'></textarea>
-        </div>
-      </div>
-
-      <details class="settings-section" open>
-        <summary>Image Defaults</summary>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="grammar_images_per_prompt">Images/Prompt (0 = prompt-only layout)</label>
-            <input type="number" id="grammar_images_per_prompt" name="images_per_prompt" value="1" min="0">
-          </div>
-          <div class="form-group">
-            <label for="grammar_max_prompts">Max Prompts</label>
-            <input type="number" id="grammar_max_prompts" name="max_prompts" min="1" placeholder="all">
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="grammar_width">Width</label>
-            <input type="number" id="grammar_width" name="width" value="864" step="16">
-          </div>
-          <div class="form-group">
-            <label for="grammar_height">Height</label>
-            <input type="number" id="grammar_height" name="height" value="1152" step="16">
-          </div>
-          <div class="form-group">
-            <label for="grammar_seed">Seed</label>
-            <input type="number" id="grammar_seed" name="seed" placeholder="random">
-          </div>
-        </div>
-      </details>
-
-      <div class="form-actions">
-        <button type="submit" class="btn-primary">Create Gallery From Grammar</button>
-      </div>
-    </form>
-  </div>
-'''
+    return _studio_asset("create.html")
 
 
 def _build_queue_status_bar() -> str:
@@ -371,16 +279,6 @@ def _build_interactive_js() -> str:
     return f'''
 <script>
 document.addEventListener('DOMContentLoaded', function() {{
-  const form = document.getElementById('generate-form');
-  const grammarForm = document.getElementById('generate-from-grammar-form');
-  const logPanel = document.getElementById('log-panel');
-  const submitBtn = form ? form.querySelector('button[type="submit"]') : null;
-  const grammarSubmitBtn = grammarForm ? grammarForm.querySelector('button[type="submit"]') : null;
-
-  if (!form || !grammarForm) {{
-    return;
-  }}
-
   // Shared notification helpers
 {notify_js}
 
@@ -422,91 +320,7 @@ document.addEventListener('DOMContentLoaded', function() {{
     return await resp.json();
   }}
 
-  function initSSE() {{
-    const es = connectSSE();
-    if (!es) return;
-
-    initQueuePanel(es);
-
-    es.addEventListener('task_log', (e) => {{
-      const data = JSON.parse(e.data);
-      appendLog(data.timestamp, data.message);
-      // Auto-open log panel when logs arrive
-      if (logPanel && !logPanel.open) {{
-        logPanel.open = true;
-      }}
-    }});
-  }}
-
-  // Form submission
-  form.addEventListener('submit', async function(e) {{
-    e.preventDefault();
-
-    const formData = new FormData(form);
-    const promptValue = formData.get('prompt');
-
-    if (!promptValue || !promptValue.trim()) {{
-      showToast('Please enter a prompt', 'error');
-      return;
-    }}
-
-    const data = {{
-      prompt: promptValue.trim(),
-      prefix: formData.get('prefix') || 'image',
-      count: parseInt(formData.get('count')) || 50,
-      temperature: parseFloat(formData.get('temperature')) || 0.7,
-      no_cache: form.querySelector('#no_cache')?.checked || false,
-      enhance_tiled_vae: form.querySelector('#enhance_tiled_vae')?.checked ?? false,
-    }};
-
-    await withButtonBusy(submitBtn, 'Submitting...', async () => {{
-      try {{
-        const result = await postJson('/api/generate', data);
-        showToast(result.message || 'Generation queued', 'success');
-      }} catch (err) {{
-        showToast('Error: ' + err.message, 'error', 4200);
-      }}
-    }});
-  }});
-
-  grammarForm.addEventListener('submit', async function(e) {{
-    e.preventDefault();
-
-    const formData = new FormData(grammarForm);
-    const grammarValue = formData.get('grammar');
-
-    if (!grammarValue || !grammarValue.trim()) {{
-      showToast('Please paste a grammar', 'error');
-      return;
-    }}
-
-    const data = {{
-      grammar: grammarValue.trim(),
-      title: (formData.get('title') || '').trim() || null,
-      prefix: formData.get('prefix') || 'image',
-      count: parseInt(formData.get('count')) || 50,
-      images_per_prompt: (() => {{
-        const value = formData.get('images_per_prompt');
-        return value === null || value === '' ? 1 : parseInt(value);
-      }})(),
-      max_prompts: formData.get('max_prompts') ? parseInt(formData.get('max_prompts')) : null,
-      width: parseInt(formData.get('width')) || 864,
-      height: parseInt(formData.get('height')) || 1152,
-      seed: formData.get('seed') ? parseInt(formData.get('seed')) : null,
-    }};
-
-    await withButtonBusy(grammarSubmitBtn, 'Submitting...', async () => {{
-      try {{
-        const result = await postJson('/api/generate-from-grammar', data);
-        showToast(result.message || 'Grammar gallery queued', 'success');
-      }} catch (err) {{
-        showToast('Error: ' + err.message, 'error', 4200);
-      }}
-    }});
-  }});
-
-  // Start SSE connection
-  initSSE();
+{_studio_asset('create.js')}
 }});
 
 // Delete gallery function (global so onclick can access it)
@@ -552,7 +366,7 @@ def _build_interactive_styles() -> str:
     /* Adjust container padding for status bar */
 ''' +
         LogPanel.css() +
-        IndexStyles.css()
+        IndexStyles.css() + _studio_asset('create.css')
     )
 
 
@@ -608,7 +422,11 @@ def _build_card_html(run: dict, interactive: bool, is_archive: bool = False) -> 
         </svg>
       </button>'''
 
-    return f'''    <a href="{gallery_href}" class="{card_class}">
+    revisions = run.get("grammar_revisions", 1)
+    revision_label = ("Direct" if not revisions else
+                      f"{revisions} grammar revision{'s' if revisions != 1 else ''}")
+    source = ' data-importable' if interactive and not is_archive and run.get("has_grammar") else ''
+    return f'''    <a href="{gallery_href}" class="{card_class}"{source}>
       <div class="thumbnail">
         {thumbnail_html}{badge_html}{delete_btn_html}
       </div>
@@ -617,7 +435,7 @@ def _build_card_html(run: dict, interactive: bool, is_archive: bool = False) -> 
         <div class="meta">
           <span class="time">{run["display_time"]}</span>
           <span class="stats">{run["image_count"]} {'image' if run['image_count'] == 1 else 'images'} | {run["prompt_count"]} {'prompt' if run['prompt_count'] == 1 else 'prompts'}</span>
-          <span class="grammar-revisions">{run.get("grammar_revisions", 1)} {'grammar revision' if run.get("grammar_revisions", 1) == 1 else 'grammar revisions'}</span>
+          <span class="grammar-revisions">{revision_label}</span>
           <span class="model">{run["model"]}</span>
         </div>
       </div>
@@ -677,13 +495,7 @@ def _build_index_html(
     if flat_archives is None:
         flat_archives = []
 
-    # Build active run cards
-    active_cards_html = []
-    for run in active_runs:
-        card = _build_card_html(run, interactive, is_archive=False)
-        active_cards_html.append(card)
-
-    active_cards_joined = "\n".join(active_cards_html) if active_cards_html else '<p class="empty">No galleries found. Generate some images first!</p>'
+    active_cards_joined = collection_cards(active_runs, interactive)
     run_count = len(active_runs)
 
     # Build archived run cards (legacy directory-based)
@@ -758,12 +570,16 @@ def _build_index_html(
 <body>
 {notifications_html}
   <div class="container">
-    <h1>Image Prompt Generator</h1>
+{form_html}
+  <section id="gallery" {'hidden' if interactive else ''}>
+    <h1>{'Gallery' if interactive else 'Image Prompt Generator'}</h1>
     <p class="subtitle">{run_count} generation runs</p>
-{form_html}{log_panel_html}
-    <div class="grid">
+
+    <div class="grid" id="collections">
 {active_cards_joined}
     </div>{archived_section}{flat_archive_section}
+  </section>
+{log_panel_html}
   </div>
 {queue_html}
 {js_html}

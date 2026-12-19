@@ -21,6 +21,7 @@ from image_generator import (
     generation_settings,
     clear_model_cache,
     generate_image,
+    validate_checkpoint,
     validate_dimensions,
 )
 from image_enhancer import enhance_image
@@ -33,7 +34,7 @@ from metadata_manager import (
     MetadataError,
     resolve_gallery_layout,
 )
-from utils import backup_run, run_has_images
+from utils import backup_run, get_prompts_from_run, run_has_images
 
 
 class ProgressCallback(Protocol):
@@ -178,7 +179,9 @@ class PipelineExecutor:
         # Stage 1: Generate grammar
         try:
             validate_dimensions(width, height)
-        except ValueError as exc:
+            if generate_images:
+                validate_checkpoint()
+        except (OSError, ValueError) as exc:
             return PipelineResult(success=False, error=str(exc))
         cache_msg = " (ignoring cache)" if no_cache else ""
         self.on_progress(
@@ -413,7 +416,7 @@ class PipelineExecutor:
 
     def run_from_grammar_text(
         self,
-        grammar: str,
+        grammar: str | None,
         count: int = 50,
         prefix: str = "image",
         generate_images: bool = False,
@@ -434,7 +437,7 @@ class PipelineExecutor:
         raw_response: str | None = None,
         display_title: str | None = None,
     ) -> PipelineResult:
-        """Run pipeline from grammar text without requiring a source file."""
+        """Render a supplied grammar or a single literal Direct prompt."""
 
         try:
             validate_dimensions(width, height)
@@ -444,15 +447,17 @@ class PipelineExecutor:
         if error := _legacy_run_error(output_dir, creating=True):
             return error
 
-        # Run Tracery
-        self.on_progress("expanding_prompts", 0, count, f"Expanding {count} prompts...")
-
-        try:
-            outputs = run_tracery(grammar, count=count)
-        except TraceryError as e:
-            return PipelineResult(success=False, error=f"Tracery expansion failed: {e}")
-
-        self.on_progress("expanding_prompts", count, count, f"Generated {len(outputs)} prompts")
+        if grammar is None:
+            if source != "direct" or not user_prompt.strip() or output_dir is None:
+                return PipelineResult(success=False, error="Missing grammar or direct prompt")
+            outputs = [user_prompt]
+        else:
+            self.on_progress("expanding_prompts", 0, count, f"Expanding {count} prompts...")
+            try:
+                outputs = run_tracery(grammar, count=count)
+            except TraceryError as e:
+                return PipelineResult(success=False, error=f"Tracery expansion failed: {e}")
+            self.on_progress("expanding_prompts", count, count, f"Generated {len(outputs)} prompts")
 
         # Create output directory
         if output_dir is None:
@@ -475,11 +480,11 @@ class PipelineExecutor:
         metadata = {
             "source": source,
             "prompt_model": None,
-            "prompt_schema": PROMPT_SCHEMA_VERSION,
+            "prompt_schema": PROMPT_SCHEMA_VERSION if grammar is not None else None,
             "user_prompt": user_prompt,
             "count": len(outputs),
             "created_at": datetime.now().isoformat(),
-            "grammar_cached": True,
+            "grammar_cached": grammar is not None,
             "prefix": prefix,
             "model": MODEL_NAME,
             "display_title": display_title or user_prompt,
@@ -508,9 +513,10 @@ class PipelineExecutor:
         metadata_file = output_dir / f"{prefix}.metaprompt.json"
         metadata_file.write_text(json.dumps(metadata, indent=2))
 
-        grammar_file = output_dir / f"{prefix}_grammar.json"
-        grammar_file.write_text(grammar)
-        append_grammar_revision(output_dir, prefix, grammar, action="create")
+        if grammar is not None:
+            grammar_file = output_dir / f"{prefix}_grammar.json"
+            grammar_file.write_text(grammar)
+            append_grammar_revision(output_dir, prefix, grammar, action="create")
 
         # Save raw response if available
         raw_response_file = None
@@ -619,13 +625,10 @@ class PipelineExecutor:
             return PipelineResult(success=False, error=str(exc))
 
         # Load prompts
-        prompt_files = sorted(prompts_dir.glob(f"{prefix}_*.txt"))
-        prompt_files = [f for f in prompt_files if f.stem.count('_') == 1]
-
-        if not prompt_files:
+        outputs = get_prompts_from_run(prompts_dir, prefix)
+        if not outputs:
             return PipelineResult(success=False, error=f"No prompt files found in {prompts_dir}")
 
-        outputs = [f.read_text() for f in prompt_files]
         prompts_to_render = outputs[:max_prompts] if max_prompts else outputs
 
         run_id = prompts_dir.name
@@ -998,13 +1001,9 @@ class PipelineExecutor:
         effective_enhance_tiled_vae = image_settings.get("enhance_tiled_vae", True)
 
         # Load prompts
-        prompt_files = sorted(output_dir.glob(f"{prefix}_*.txt"))
-        prompt_files = [f for f in prompt_files if f.stem.count('_') == 1]
-
-        if not prompt_files:
+        prompts = get_prompts_from_run(output_dir, prefix)
+        if not prompts:
             return PipelineResult(success=False, error="No prompt files found")
-
-        prompts = [f.read_text() for f in prompt_files]
 
         if max_prompts is None:
             max_prompts = layout_settings.get("max_prompts")

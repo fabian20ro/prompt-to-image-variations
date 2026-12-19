@@ -484,3 +484,59 @@ def test_inkling_generates_expandable_captions_without_reasoning(monkeypatch):
     assert all(text.startswith("Studio photograph of a ") for text in run_tracery(result, 7))
     assert post.call_args.kwargs["json"]["model"] == "thinkingmachines/inkling-2-mini"
     assert post.call_args.kwargs["json"]["reasoning"] == "off"
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_direct_worker_and_imported_grammar_render_sequential_seeds(direct, monkeypatch, tmp_path, turbo_checkpoint, capsys):
+    import sys
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from PIL import Image
+    from config import settings
+    from server import worker_subprocess as worker
+
+    paths = SimpleNamespace(generated_dir=tmp_path, prompts_dir=tmp_path / "prompts")
+    monkeypatch.setattr(worker, "paths", paths)
+    monkeypatch.setattr("pipeline.paths", paths)
+    monkeypatch.setattr(settings, "image_generation", replace(settings.image_generation, model_path=turbo_checkpoint))
+    monkeypatch.setattr("requests.get", Mock(side_effect=AssertionError("Unexpected LM Studio request")))
+    monkeypatch.setattr("requests.post", Mock(side_effect=AssertionError("Unexpected LM Studio request")))
+    monkeypatch.setattr("shutil.which", lambda name: "/fake/lms")
+    monkeypatch.setattr("subprocess.run", Mock(return_value=SimpleNamespace(returncode=0)))
+    rendered = []
+
+    class Turbo:
+        def __init__(self, **kwargs):
+            pass
+
+        def generate_image(self, prompt, seed, **kwargs):
+            rendered.append((prompt, seed))
+            return SimpleNamespace(save=lambda path, overwrite: Image.new("RGB", (16, 16)).save(path))
+
+    monkeypatch.setitem(sys.modules, "mflux.models.common.config", SimpleNamespace(
+        ModelConfig=SimpleNamespace(qwen_image_21_turbo=lambda: "turbo")))
+    monkeypatch.setitem(sys.modules, "mflux.models.qwen21.variants.txt2img.qwen_image_21",
+                        SimpleNamespace(QwenImage21=Turbo))
+    prompt = '  Literal #sky#\n[OPEN] <sign>  '
+    try:
+        if direct:
+            worker.TASK_HANDLERS["generate_direct"]({"prompt": prompt, "images_per_prompt": 2, "seed": 0})
+        else:
+            prompt = "A red kite."
+            worker.TASK_HANDLERS["generate_from_grammar"]({
+                "grammar": json.dumps({"origin": [prompt]}), "count": 1,
+                "generate_images": True, "images_per_prompt": 2, "seed": 0,
+            })
+    finally:
+        worker.close_log_file()
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert rendered == [(prompt, 0), (prompt, 1)]
+    assert [e["path"] for e in events if e["type"] == "image_ready"] == ["image_0_0.png", "image_0_1.png"]
+    run = paths.prompts_dir / events[-1]["data"]["run_id"]
+    assert (run / "image_0.txt").read_text() == prompt
+    assert (run / "image_grammar.json").exists() is not direct
+    meta = json.loads((run / "image.metaprompt.json").read_text())
+    assert meta["source"] == ("direct" if direct else "from_grammar_text")
+    assert meta["prompt_model"] is None and meta["count"] == 1
+    assert json.loads((run / "image_0_1.generation.json").read_text())["seed"] == 1
+    assert "image_0_1.png" in (run / "image_gallery.html").read_text()

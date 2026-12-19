@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class TaskType(str, Enum):
     """Types of tasks that can be queued."""
     GENERATE_PIPELINE = "generate_pipeline"
+    GENERATE_DIRECT = "generate_direct"
     GENERATE_FROM_GRAMMAR = "generate_from_grammar"
     REGENERATE_PROMPTS = "regenerate_prompts"
     GENERATE_IMAGE = "generate_image"
@@ -59,6 +60,16 @@ class QueueState(BaseModel):
 
 
 # API Request Models
+
+class DirectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(min_length=1, max_length=5000)
+    images_per_prompt: int = Field(1, ge=1, le=100)
+    width: int = Field(864, ge=64, le=4096, multiple_of=16)
+    height: int = Field(1152, ge=64, le=4096, multiple_of=16)
+    seed: int | None = Field(None, ge=0, le=2**32 - 1)
+
 
 class GenerateRequest(BaseModel):
     """Request to start a new generation pipeline."""
@@ -145,6 +156,7 @@ class GenerateFromGrammarRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     grammar: str = Field(..., min_length=2)
+    generate_images: bool = False
     title: str | None = Field(None, max_length=500)
     count: int = Field(50, ge=1, le=10000)
     prefix: str = Field("image", min_length=1, max_length=100, pattern=r'^[a-zA-Z0-9_-]+$')

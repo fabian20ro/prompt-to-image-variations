@@ -18,6 +18,7 @@ from html_components import (
     Notifications,
 )
 from metadata_manager import resolve_gallery_layout
+from utils import get_prompts_from_run
 
 
 def create_gallery(
@@ -238,13 +239,10 @@ def generate_gallery_for_directory(prompts_dir: Path, interactive: bool = False)
     user_prompt = metadata.get("display_title") or metadata.get("user_prompt", "")
 
     # Load prompts
-    prompt_files = sorted(prompts_dir.glob(f"{prefix}_*.txt"))
-    prompt_files = [f for f in prompt_files if f.stem.count('_') == 1]
-
-    if not prompt_files:
+    prompts = get_prompts_from_run(prompts_dir, prefix)
+    if not prompts:
         raise ValueError(f"No prompt files found in {prompts_dir}")
 
-    prompts = [f.read_text() for f in prompt_files]
     layout_settings = resolve_gallery_layout(metadata, prompt_count=len(prompts))
     images_per_prompt = layout_settings["images_per_prompt"]
     prompts_to_render = prompts[:layout_settings["max_prompts"]] if layout_settings["max_prompts"] else prompts

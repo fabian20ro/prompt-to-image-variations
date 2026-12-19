@@ -132,10 +132,13 @@ def prompt_files_in_run(run_dir: Path, prefix: str | None = None) -> list[Path]:
         except MetadataError:
             pass  # Incomplete metadata must not break read-only inspection.
     pattern = re.compile(rf"^{re.escape(prefix)}_\d+\.txt$") if prefix else None
-    return sorted(path for path in run_dir.glob("*")
-                  if path.is_file() and path.suffix.lower() == ".txt"
-                  and (bool(pattern.fullmatch(path.name)) if pattern else
-                       not path.name.lower().endswith("_raw_response.txt")))
+    files = [path for path in run_dir.glob("*")
+             if path.is_file() and path.suffix.lower() == ".txt"
+             and (bool(pattern.fullmatch(path.name)) if pattern else
+                  not path.name.lower().endswith("_raw_response.txt"))]
+    if pattern:
+        return sorted(files, key=lambda path: int(path.stem.rsplit("_", 1)[1]))
+    return sorted(files)
 
 
 def get_prompts_from_run(run_dir: Path, prefix: str | None = None) -> list[str]:

@@ -2,9 +2,11 @@
 
 import asyncio
 import json
-from tracery_runner import parse_grammar, TraceryError
+from tracery_runner import parse_grammar, run_tracery, TraceryError
 import logging
 import mimetypes
+import re
+from heapq import nlargest
 from pathlib import Path
 from typing import AsyncGenerator
 
@@ -15,6 +17,7 @@ from sse_starlette.sse import EventSourceResponse
 from .app import get_queue_manager, get_worker, get_shutdown_event
 from .models import (
     GenerateRequest,
+    DirectRequest,
     GenerateFromGrammarRequest,
     RegeneratePromptsApiRequest,
     GrammarUpdateRequest,
@@ -35,7 +38,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import paths
 from grammar_history import append_grammar_revision, load_grammar_history
-from gallery_index import generate_master_index, _extract_run_info
+from gallery_index import active_collections, collection_cards, generate_master_index, _extract_run_info
 from metadata_manager import MetadataManager
 from utils import backup_run, is_backup_run
 from services.gallery_service import GalleryService, GalleryNotFoundError, MetadataNotFoundError
@@ -71,6 +74,30 @@ async def get_index():
         return HTMLResponse(content=index_path.read_text())
     else:
         return HTMLResponse(content="<h1>No galleries yet</h1>")
+
+
+@router.get("/api/collections", response_class=HTMLResponse)
+def collections():
+    return collection_cards(active_collections(paths.prompts_dir))
+
+
+@router.get("/api/recent-images")
+def recent_images():
+    """Newest individual results across active collections."""
+    def candidates():
+        for run in paths.prompts_dir.glob("*"):
+            if not re.match(r"^\d{8}_\d{6}_", run.name) or run.is_symlink() or is_backup_run(run):
+                continue
+            for image in run.glob("*_*_*.png"):
+                if image.is_symlink() or not re.fullmatch(r".+_\d+_\d+\.png", image.name):
+                    continue
+                try:
+                    yield image.stat().st_mtime_ns, run.name, image.name
+                except FileNotFoundError:
+                    continue  # Archived while scanning.
+
+    return [{"run_id": run, "filename": name, "version": str(stamp)}
+            for stamp, run, name in nlargest(40, candidates())]
 
 
 @router.get("/api/status", response_model=StatusResponse)
@@ -170,6 +197,14 @@ async def kill_worker():
 # Generation Endpoints
 # ----------------------------------------------------------------------------
 
+@router.post("/api/generate-direct", response_model=TaskResponse)
+async def start_direct(req: DirectRequest):
+    if not req.prompt.strip():
+        raise HTTPException(status_code=400, detail="Prompt is required")
+    task = get_queue_manager().add_task(TaskType.GENERATE_DIRECT, req.model_dump())
+    return TaskResponse(task_id=task.id, message="Direct generation queued")
+
+
 @router.post("/api/generate", response_model=TaskResponse)
 async def start_generation(req: GenerateRequest):
     """Start a new generation pipeline."""
@@ -188,9 +223,19 @@ async def start_generation(req: GenerateRequest):
     )
 
 
+@router.post("/api/grammar-preview")
+def preview_grammar(req: GrammarUpdateRequest):
+    try:
+        return run_tracery(req.grammar, count=3)
+    except TraceryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/api/generate-from-grammar", response_model=TaskResponse)
 async def start_generation_from_grammar(req: GenerateFromGrammarRequest):
     """Create a new gallery directly from pasted Tracery grammar."""
+    if req.generate_images and not req.images_per_prompt:
+        raise HTTPException(status_code=400, detail="Choose at least one image per prompt")
     try:
         parse_grammar(req.grammar)
     except TraceryError as exc:

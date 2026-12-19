@@ -9,7 +9,7 @@ from pathlib import Path
 def _default_model_path() -> Path:
     """Cross-platform default path for the mflux model."""
     if platform.system() == "Darwin":
-        return Path.home() / "Library/Caches/mflux/models/qwen-image-2.1-turbo-q4"
+        return Path.home() / "Library/Application Support/mflux/models/qwen-image-2.1-turbo-q4"
     return Path.home() / ".cache" / "mflux" / "models" / "qwen-image-2.1-turbo-q4"
 
 logger = logging.getLogger(__name__)

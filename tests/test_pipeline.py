@@ -508,6 +508,11 @@ class TestRunFromGrammar:
 class TestRunFullPipelineWithImages:
     """Tests for run_full_pipeline when generate_images=True."""
 
+    @pytest.fixture(autouse=True)
+    def installed_checkpoint(self):
+        with patch("pipeline.validate_checkpoint"):
+            yield
+
     @patch("pipeline.generate_master_index")
     @patch("pipeline.create_gallery")
     @patch("pipeline.run_tracery")

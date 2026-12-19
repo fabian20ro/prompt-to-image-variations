@@ -35,6 +35,10 @@ def queue_site(tmp_path, monkeypatch):
     import server.app as server_app
     import server.routes as routes
 
+    from types import SimpleNamespace
+    routes.get_gallery_service.cache_clear()
+    monkeypatch.setattr(routes, "paths", SimpleNamespace(
+        prompts_dir=tmp_path / "prompts", generated_dir=tmp_path, saved_dir=tmp_path / "saved"))
     queue = QueueManager(tmp_path / "queue.json")
     shutdown = threading.Event()
     monkeypatch.setattr(server_app, "shutdown_event", shutdown)
@@ -167,6 +171,7 @@ def queue_site(tmp_path, monkeypatch):
         server.should_exit = True
         thread.join(timeout=10)
         sock.close()
+        routes.get_gallery_service.cache_clear()
 
 
 @pytest.fixture
@@ -537,3 +542,133 @@ def test_deleted_gallery_completion_never_links_to_missing_gallery(queue_site, b
     expect(panel.get_by_role("link", name="Open completed gallery")).to_have_count(0)
     expect(panel.get_by_role("button", name="Refresh this page")).to_be_visible()
     expect(panel).to_contain_text("Queue · Empty")
+
+
+@pytest.mark.parametrize("browser_page", [{}, {"viewport": {"width": 390, "height": 844}}], indirect=True)
+def test_studio_direct_form_and_live_grid(queue_site, browser_page, tmp_path):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index")
+    expect(page.get_by_role("button", name="Generate 1 image")).to_be_visible(timeout=1500)
+    prompt = page.get_by_label("Prompt", exact=True)
+    prompt.fill("Rain\n#one#")
+    page.get_by_role("button", name="4", exact=True).click()
+    page.get_by_role("button", name="1:1", exact=True).click()
+    page.get_by_role("button", name="Generate 4 images").click()
+    expect(page.locator("#queue-text")).to_contain_text("1 waiting")
+    task, = queue.get_state().pending
+    assert task.type == "generate_direct"
+    assert task.params == {"prompt": "Rain\n#one#", "width": 1024, "height": 1024,
+                           "images_per_prompt": 4, "seed": None}
+    run = tmp_path / "prompts" / "20261219_111111_live"
+    run.mkdir()
+    (run / "image.metaprompt.json").write_text('{"prefix":"image"}')
+    (run / "image_0_0.png").touch()
+    queue.notify_image_ready(run.name, "image_0_0.png")
+    expect(page.locator("#recent img")).to_have_count(1)
+    expect(prompt).to_have_value("Rain\n#one#")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("link", name="Gallery", exact=True).click()
+    expect(prompt).to_be_hidden()
+    page.get_by_role("link", name="Create", exact=True).click()
+    expect(prompt).to_have_value("Rain\n#one#")
+
+
+def test_studio_variations_review_and_render(queue_site, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index")
+    page.get_by_label("Prompt", exact=True).fill("Winter sunrise")
+    page.get_by_role("button", name="Variations", exact=True).click(timeout=1500)
+    page.get_by_role("button", name="Create 50 prompts").click()
+    expect(page.locator("#queue-text")).to_contain_text("1 waiting")
+    page.get_by_label("Prompt count").fill("3")
+    page.get_by_label("Generate images automatically").check()
+    page.get_by_role("button", name="2", exact=True).click()
+    page.get_by_role("button", name="Generate 6 images").click()
+    expect(page.locator("#queue-text")).to_contain_text("2 waiting")
+    first, second = queue.get_state().pending
+    assert first.params["generate_images"] is False
+    assert second.params["generate_images"] is True
+    assert second.params["count"] == 3 and second.params["images_per_prompt"] == 2
+    assert second.params["prompt"] == "Winter sunrise"
+    page.get_by_role("button", name="Direct", exact=True).click()
+    expect(page.get_by_label("Prompt", exact=True)).to_have_value("Winter sunrise")
+
+
+def test_studio_grammar_preview_and_submit(queue_site, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index")
+    page.get_by_role("button", name="Grammar", exact=True).click(timeout=1500)
+    page.get_by_label("Tracery grammar").fill('{"origin":["<b>Sunset</b>"]}')
+    page.get_by_role("button", name="Preview").click()
+    expect(page.locator("#preview li")).to_have_count(3)
+    expect(page.locator("#preview li").first).to_have_text("<b>Sunset</b>")
+    assert not queue.get_state().pending
+    page.get_by_label("Generate images automatically").check()
+    page.get_by_role("button", name="Generate 50 images").click()
+    expect(page.locator("#queue-text")).to_contain_text("1 waiting")
+    task, = queue.get_state().pending
+    assert task.type == "generate_from_grammar" and task.params["generate_images"]
+
+
+def test_studio_import_existing_gallery_and_mobile_layout(queue_site, browser_page, tmp_path):
+    url, queue = queue_site
+    page = browser_page
+    page.set_viewport_size({"width": 375, "height": 812})
+    page.goto(url + "/index")
+    page.get_by_role("button", name="Grammar", exact=True).click()
+    run = tmp_path / "prompts" / "20261219_111111_import"
+    run.mkdir()
+    (run / "image.metaprompt.json").write_text('{"prefix":"image","user_prompt":"Quiet train"}')
+    grammar = '{"origin":["Night train"]}'
+    (run / "image_grammar.json").write_text(grammar)
+    (run / "image_gallery.html").touch()
+    page.request.post(url + "/api/generate", data={"prompt": "Queued"})
+    task = queue.get_next_task()
+    page.request.post(url + "/_test/complete", data={"task_id": task.id, "result": {"run_id": run.name}})
+    picker = page.get_by_label("Import from gallery")
+    expect(picker).to_be_visible(timeout=2000)
+    expect(picker).to_contain_text("Quiet train")
+    picker.select_option(run.name)
+    expect(page.get_by_label("Tracery grammar")).to_have_value(grammar)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("link", name="Gallery", exact=True).click()
+    expect(page.locator("#gallery .prompt")).to_have_text("Quiet train")
+
+
+def test_studio_keeps_batch_counts_separate_and_restores_draft(queue_site, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index")
+    page.get_by_label("Prompt", exact=True).fill("Fog over the canal")
+    page.get_by_role("button", name="8", exact=True).click()
+    page.get_by_role("button", name="Variations", exact=True).click()
+    page.get_by_label("Generate images automatically").check()
+    expect(page.locator("#generate-form [type=submit]")).to_have_text("Generate 50 images", timeout=1000)
+    page.get_by_role("button", name="Direct", exact=True).click()
+    expect(page.locator("#generate-form [type=submit]")).to_have_text("Generate 8 images")
+    page.reload()
+    expect(page.get_by_label("Prompt", exact=True)).to_have_value("Fog over the canal")
+    assert not queue.get_state().pending
+
+
+def test_studio_keeps_composer_accessible_while_browsing(queue_site, browser_page, tmp_path):
+    url, _ = queue_site
+    page = browser_page
+    run = tmp_path / "prompts" / "20261219_111111_scroll"
+    run.mkdir()
+    (run / "image.metaprompt.json").write_text('{"prefix":"image"}')
+    for index in range(24):
+        (run / f"image_0_{index}.png").touch()
+    page.goto(url + "/index")
+    expect(page.locator("#recent img")).to_have_count(24)
+    page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    expect(page.get_by_label("Prompt", exact=True)).to_be_in_viewport(timeout=1000)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+    link = page.get_by_role("link", name="Create", exact=True)
+    expect(link).to_be_in_viewport(timeout=1000)
+    link.click()
+    expect(page.get_by_label("Prompt", exact=True)).to_be_in_viewport()

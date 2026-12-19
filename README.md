@@ -39,7 +39,7 @@ export PROMPT_GEN_LM_STUDIO_MODEL=thinkingmachines/inkling-2-mini
 The application intentionally loads only a previously saved 4-bit checkpoint. Default location:
 
 ```text
-~/Library/Caches/mflux/models/qwen-image-2.1-turbo-q4
+~/Library/Application Support/mflux/models/qwen-image-2.1-turbo-q4
 ```
 
 Download the [prequantized mflux bundle](https://huggingface.co/mflux-community/qwen-image-2-1-turbo-mflux-q4) directly (~10 GB). No full-precision source checkpoint is needed.
@@ -142,7 +142,17 @@ Model architecture, quantization, inference steps, and guidance are deliberately
 uv run python src/cli.py --serve
 ```
 
-Open `http://localhost:8000`. The UI provides:
+Open `http://localhost:8000`. **Create** starts in Direct mode:
+
+- **Direct** sends the exact prompt to Qwen Turbo. Choose 1–100 images, a ratio and optionally a starting seed. The worker saves one prompt and a separate image and seed record for each result. It never loads Inkling or expands a grammar. The existing `lms unload --all` memory handoff still runs before rendering.
+- **Variations** uses Inkling and Tracery. Review the prompts in a gallery first (default), or check **Generate images automatically**. The submit button shows the total number of images.
+- **Grammar** accepts pasted JSON or imports a grammar from an existing gallery. Preview three sample expansions without queueing work. Rendering is optional.
+
+The Create grid shows the 40 newest images, linking to their galleries. The prompt and grammar drafts stay in the current browser tab. **Gallery** lists runs and archives. Both views share the queue.
+
+On macOS, move any existing Turbo folder from `~/Library/Caches/mflux/models/` into the Application Support location above or set `PROMPT_GEN_IMAGE_MODEL_PATH`. Image batches check the checkpoint before requesting a new grammar.
+
+Gallery features:
 
 - queued grammar and prompt generation
 - direct Tracery grammar import
