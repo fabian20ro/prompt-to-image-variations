@@ -1,0 +1,57 @@
+<header class="studio-head">
+  <h1><span aria-hidden="true">◈</span> Studio</h1>
+  <nav aria-label="Workspace"><a href="#create">Create</a><a href="#gallery">Gallery</a></nav>
+</header>
+<main id="create">
+  <form id="generate-form">
+    <div id="modes" role="group" aria-label="Creation mode">
+      <button type="button" data-mode="direct" aria-pressed="true">Direct</button>
+      <button type="button" data-mode="variations" aria-pressed="false">Variations</button>
+      <button type="button" data-mode="grammar" aria-pressed="false">Grammar</button>
+    </div>
+    <p id="hint">Render the exact text with Qwen Turbo. No prompt expansion.</p>
+    <div id="brief">
+    <label for="prompt">Prompt</label>
+    <textarea id="prompt" name="prompt" maxlength="5000" rows="3" required placeholder="Describe an image or paste a finished prompt…"></textarea>
+    </div>
+    <fieldset id="grammar-fields" disabled hidden>
+      <label for="import">Import from gallery</label>
+      <select id="import"><option value="">Choose a gallery…</option></select>
+      <label for="grammar">Tracery grammar</label>
+      <textarea id="grammar" name="grammar" rows="6" required spellcheck="false" placeholder='{"origin":["A #color# kite"],"color":["red","blue"]}'></textarea>
+      <label>Gallery title <input name="title" maxlength="500" placeholder="Optional"></label>
+      <button type="button" id="preview-button">Preview</button>
+      <ol id="preview" aria-live="polite"></ol>
+    </fieldset>
+    <div class="controls" id="batch" hidden>
+      <label>Prompt count <input id="count" type="number" value="50" min="1" max="10000" required disabled></label>
+      <label><input id="automatic" type="checkbox"> Generate images automatically</label>
+    </div>
+    <div class="controls">
+      <fieldset id="copies"><legend>Images</legend>
+        <button type="button" aria-pressed="true">1</button>
+        <button type="button">2</button><button type="button">4</button><button type="button">8</button>
+        <input aria-label="Custom image count" type="number" min="1" max="100" placeholder="…">
+      </fieldset>
+      <fieldset id="ratios"><legend>Aspect ratio</legend>
+        <button type="button" data-size="864x1152" aria-pressed="true">3:4</button>
+        <button type="button" data-size="1024x1024">1:1</button>
+        <button type="button" data-size="1152x864">4:3</button>
+        <button type="button" data-size="720x1280">9:16</button>
+        <button type="button" data-size="1280x720">16:9</button>
+      </fieldset>
+    </div>
+    <div class="studio-actions">
+      <details><summary>Advanced</summary>
+        <div id="variation-options" hidden>
+          <label>Temperature<input id="temperature" type="number" value="0.7" min="0" max="2" step="0.1" required disabled></label>
+          <label><input id="no-cache" type="checkbox"> Regenerate grammar without cache</label>
+        </div>
+        <label>Seed<input name="seed" placeholder="Random" type="number" min="0" max="4294967295"></label>
+      </details>
+      <button class="btn-primary" type="submit">Generate 1 image</button>
+    </div>
+  </form>
+  <h2>Recent images</h2>
+  <div id="recent" aria-live="polite"></div>
+</main>

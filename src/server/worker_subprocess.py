@@ -12,6 +12,7 @@ Usage:
 import json
 import sys
 import threading
+from uuid import uuid4
 from datetime import datetime
 from pathlib import Path
 
@@ -20,6 +21,7 @@ SRC_DIR = Path(__file__).parent.parent
 sys.path.insert(0, str(SRC_DIR))
 
 from config import paths
+from render_info import render_info
 from pipeline import PipelineExecutor, PipelineResult
 from grammar_generator import hash_prompt
 from utils import delete_run
@@ -205,6 +207,25 @@ def run_generate_pipeline(params: dict):
         emit_result(False, error=result.error)
 
 
+def run_direct(params: dict):
+    run_id = f"{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex[:12]}"
+    output = paths.prompts_dir / run_id
+    set_log_file(output / "image_worker.log")
+    with Heartbeat("Rendering direct prompt"):
+        result = create_executor().run_from_grammar_text(
+            grammar=None, source="direct", user_prompt=params["prompt"],
+            count=1, generate_images=True, output_dir=output,
+            images_per_prompt=params.get("images_per_prompt", 1),
+            width=params.get("width", 864), height=params.get("height", 1152),
+            seed=params.get("seed"),
+        )
+    if result.success:
+        emit_result(True, data={"run_id": run_id, "prompt_count": 1,
+                                "image_count": result.image_count, "output_dir": str(output)})
+    else:
+        emit_result(False, error=result.error)
+
+
 def run_generate_from_grammar(params: dict):
     """Create a new gallery directly from pasted Tracery grammar."""
     grammar = params["grammar"]
@@ -237,7 +258,7 @@ def run_generate_from_grammar(params: dict):
             output_dir=run_output_dir,
             user_prompt=title,
             display_title=title,
-            generate_images=False,
+            generate_images=params.get("generate_images", False),
             source="from_grammar_text",
         )
 
@@ -313,6 +334,15 @@ def run_generate_image(params: dict):
     try:
         metadata = MetadataManager.load(output_dir)
         prefix = metadata.prefix
+        # A second queued request may arrive after an empty slot has been filled.
+        original = output_dir / f"{prefix}_{prompt_idx}_{image_idx}.png"
+        if original.exists():
+            info = render_info(original)
+            if not info["prompt"].strip():
+                emit_result(False, error="No saved prompt for this image")
+                return
+            return run_direct({"prompt": info["prompt"], "width": info["width"] or 864,
+                               "height": info["height"] or 1152})
         set_log_file(output_dir / f"{prefix}_worker.log")
         log_to_file(f"Generating single image: prompt_idx={prompt_idx}, image_idx={image_idx}")
     except MetadataError as e:
@@ -508,6 +538,7 @@ def run_delete_gallery(params: dict):
 
 
 TASK_HANDLERS = {
+    "generate_direct": run_direct,
     "generate_pipeline": run_generate_pipeline,
     "generate_from_grammar": run_generate_from_grammar,
     "regenerate_prompts": run_regenerate_prompts,

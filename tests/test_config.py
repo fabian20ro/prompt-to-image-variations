@@ -79,7 +79,7 @@ class TestConfig:
             assert settings.image_generation.model_path == _default_model_path()
 
     def test_default_model_path_darwin_branch(self, tmp_path):
-        """Test that _default_model_path uses the macOS Library/Caches location on Darwin.
+        """Test that _default_model_path uses the macOS Library/Application Support location on Darwin.
 
         The Darwin branch of _default_model_path is never executed on non-macOS CI,
         so patch platform.system to exercise the explicit contract.
@@ -91,7 +91,7 @@ class TestConfig:
              patch.object(Path, "home", return_value=tmp_path):
             result = config._default_model_path()
 
-        assert result == tmp_path / "Library/Caches/mflux/models/qwen-image-2.1-turbo-q4"
+        assert result == tmp_path / "Library/Application Support/mflux/models/qwen-image-2.1-turbo-q4"
 
     def test_default_model_path_non_darwin_branch(self, tmp_path):
         """Test that _default_model_path uses the .cache location on non-Darwin platforms."""

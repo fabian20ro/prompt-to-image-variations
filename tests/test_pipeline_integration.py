@@ -355,6 +355,7 @@ def test_run_full_pipeline_resume_skips_existing_images(tmp_path):
          patch("pipeline.create_gallery"), \
          patch("pipeline.generate_master_index"), \
          patch("pipeline.append_grammar_revision"), \
+         patch("pipeline.validate_checkpoint"), \
          patch.object(PipelineExecutor, "_generate_images", side_effect=mock_generate_images):
         result = executor.run_full_pipeline(
             prompt="a dragon flying",

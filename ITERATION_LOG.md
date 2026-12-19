@@ -572,3 +572,13 @@ Protected defining geometry, added visible lighting/material cues and single-sen
 ### [2026-12-18] Inkling prompt follow-up
 
 Prepared a separate prompt-only follow-up with benchmark notes on the open Turbo migration branch (#95). Generated images remain local.
+
+
+### [2026-12-19] Create studio and literal Direct jobs
+
+Built the shared Direct / Variations / Grammar composer and live 40-image grid in an isolated worktree. Browser tests caught count leakage (8 direct images became 400 variations), and a gallery test reproduced lexical prompt ordering. Preserved the macOS Application Support path and pre-grammar checkpoint guard. Full dev suite including Chrome: 1248 passed, 2 warnings. Ruff passed. Synthetic runs only, no live queue or inference.
+
+
+### [2026-12-19] Gallery Images and Collections
+
+Stacked on Create (#97). Tested pagination across new arrivals, saved render details, draft-safe reuse, and non-destructive copies. A worker test reproduced an overwrite when a queued slot was filled before execution; the worker now creates a new collection instead. A partial sidecar cannot establish the original seed and prompt together. Full isolated suite including Chrome: 1259 passed, 2 warnings. Ruff passed. No live queue or models.

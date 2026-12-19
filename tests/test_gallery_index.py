@@ -23,8 +23,8 @@ class TestGalleryIndexInteractive:
 
         # Check for interactive elements
         assert "generate-form" in content
-        assert "generate-from-grammar-form" in content
-        assert "Images/Prompt (0 = prompt-only layout)" in content
+        assert "/api/generate-from-grammar" in content
+        assert "Generate images automatically" in content
         assert "queue-status" in content
         assert "btn-kill" in content
         assert "btn-clear" in content
@@ -301,7 +301,7 @@ class TestGalleryIndexInteractive:
         html = _build_generation_form()
         assert "<form id=\"generate-form\">" in html
         assert 'name="prompt"' in html
-        assert 'name="prefix"' in html
+        assert 'name="grammar"' in html
         assert 'id="count"' in html
         assert 'id="temperature"' in html
 

@@ -222,6 +222,7 @@ class QueueStatusBar:
     const clear = document.getElementById('btn-clear');
     const retry = document.getElementById('queue-retry');
     const names = {
+      generate_direct: 'Direct images',
       generate_pipeline: 'Generate prompts', generate_from_grammar: 'Create gallery from grammar',
       regenerate_prompts: 'Regenerate prompts', generate_image: 'Generate image',
       enhance_image: 'Enhance image', generate_all_images: 'Generate images',
