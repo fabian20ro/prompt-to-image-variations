@@ -8,9 +8,9 @@ import mimetypes
 import re
 from heapq import nlargest
 from pathlib import Path
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, FileResponse
 from sse_starlette.sse import EventSourceResponse
 
@@ -89,7 +89,9 @@ def recent_images():
 
 
 @router.get("/api/images")
-def gallery_images(limit: int = Query(40, ge=1, le=100), cursor: str | None = None):
+def gallery_images(limit: int = Query(40, ge=1, le=100), cursor: str | None = None,
+                   favorites: bool = False, q: str = "", collection: str = "",
+                   orientation: Literal["portrait", "landscape", "square"] | None = None):
     """Use a stable tie breaker so new renders do not shift page boundaries."""
     before = None
     if cursor is not None:
@@ -99,6 +101,9 @@ def gallery_images(limit: int = Query(40, ge=1, le=100), cursor: str | None = No
         except ValueError as exc:
             raise HTTPException(400, "Invalid image cursor") from exc
 
+    search = q.strip().casefold()
+    runs = set()
+
     def candidates():
         for run in paths.prompts_dir.glob("*"):
             if not re.match(r"^\d{8}_\d{6}_", run.name) or run.is_symlink() or is_backup_run(run):
@@ -106,23 +111,49 @@ def gallery_images(limit: int = Query(40, ge=1, le=100), cursor: str | None = No
             for image in run.glob("*_*_*.png"):
                 if image.is_symlink() or not re.fullmatch(r".+_\d+_\d+\.png", image.name):
                     continue
+                runs.add(run.name)
+                if collection and collection != run.name:
+                    break
                 try:
                     key = image.stat().st_mtime_ns, run.name, image.name
-                    if before is None or key < before:
-                        yield key
+                    if before is not None and key >= before:
+                        continue
+                    if favorites and not _favorite(image, key[0]).is_file():
+                        continue
+                    if search or orientation:
+                        detail = render_info(image)
+                        if search not in detail["prompt"].casefold():
+                            continue
+                        if orientation and _orientation(detail) != orientation:
+                            continue
+                    yield key
                 except FileNotFoundError:
                     continue  # Archived while scanning.
 
     page = nlargest(limit + 1, candidates())
     return {
-        "items": [{"run_id": run, "filename": name, "version": str(stamp)}
+        "collections": sorted(runs, reverse=True),
+        "items": [{"run_id": run, "filename": name, "version": str(stamp),
+                   "favorite": _favorite(paths.prompts_dir / run / name, stamp).is_file()}
                   for stamp, run, name in page[:limit]],
         "next_cursor": ":".join(map(str, page[limit - 1])) if len(page) > limit else None,
     }
 
 
-@router.get("/api/images/{run_id}/{filename}")
-def image_details(run_id: str, filename: str):
+def _orientation(detail: dict) -> str | None:
+    width, height = detail["width"], detail["height"]
+    if not all(isinstance(n, int) and n > 0 for n in (width, height)):
+        return None
+    if width == height:
+        return "square"
+    return "portrait" if width < height else "landscape"
+
+
+def _favorite(image: Path, version: int) -> Path:
+    return image.with_suffix(f".{version}.favorite")
+
+
+def _gallery_image(run_id: str, filename: str) -> Path:
     run = paths.prompts_dir / run_id
     image = run / filename
     match = re.fullmatch(r"(.+)_(\d+)_(\d+)\.png", filename)
@@ -130,7 +161,28 @@ def image_details(run_id: str, filename: str):
             or image.is_symlink() or not image.is_file() or is_backup_run(run)):
         raise HTTPException(404, "Image not found")
 
-    return render_info(image)
+    return image
+
+
+@router.get("/api/images/{run_id}/{filename}")
+def image_details(run_id: str, filename: str):
+    image = _gallery_image(run_id, filename)
+    return render_info(image) | {"favorite": _favorite(image, image.stat().st_mtime_ns).is_file()}
+
+
+@router.put("/api/images/{run_id}/{filename}/favorite")
+def set_favorite(run_id: str, filename: str, favorite: bool = Body(..., strict=True)):
+    image = _gallery_image(run_id, filename)
+    marker = _favorite(image, image.stat().st_mtime_ns)
+    if favorite:
+        try:
+            marker.touch(exist_ok=False)
+        except FileExistsError:
+            if marker.is_symlink() or not marker.is_file():
+                raise HTTPException(409, "Cannot save favorite") from None
+    else:
+        marker.unlink(missing_ok=True)
+    return {"favorite": favorite}
 
 
 @router.get("/api/status", response_model=StatusResponse)

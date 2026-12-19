@@ -22,6 +22,55 @@ def studio(tmp_path, monkeypatch):
         yield client, queue, paths
 
 
+def test_gallery_favorite_survives_app_restart_and_can_be_removed(studio):
+    client, _, paths = studio
+    run = paths.prompts_dir / "20261219_111111_batch"
+    run.mkdir()
+    (run / "image_0_0.png").touch()
+    (run / "image_0_1.png").touch()
+    url = f"/api/images/{run.name}/image_0_0.png"
+    assert client.put(url + "/favorite", json=True).status_code == 200
+    restarted = FastAPI()
+    restarted.include_router(routes.router)
+    with TestClient(restarted) as other:
+        assert other.get(url).json()["favorite"] is True
+        items = other.get("/api/images?favorites=true").json()["items"]
+        assert [(i["filename"], i["favorite"]) for i in items] == [("image_0_0.png", True)]
+        assert other.put(url + "/favorite", json=False).status_code == 200
+        assert other.get("/api/images?favorites=true").json()["items"] == []
+        assert other.put(url.replace("_0.png", "_9.png") + "/favorite", json=True).status_code == 404
+
+
+def test_gallery_filters_intersect_before_pagination(studio):
+    import os
+    client, _, paths = studio
+    for name in ["20261219_111111_batch", "20261219_111112_other"]:
+        run = paths.prompts_dir / name
+        run.mkdir()
+        for i, (prompt, height) in enumerate([
+            ("Blue sky", 512), ("Blue SKY", 512), ("Blue lake", 512),
+            ("Blue sky", 768), ("Blue sky", 1024), ("Blue sky", 512),
+        ]):
+            image = run / f"image_{i}_0.png"
+            image.touch()
+            os.utime(image, (100+i, 100+i))
+            image.with_suffix(".generation.json").write_text(json.dumps({
+                "prompt": prompt, "width": 768, "height": height,
+            }))
+            if i != 5:
+                client.put(f"/api/images/{name}/{image.name}/favorite", json=True)
+    filters = dict(collection=name, q=" sky ", orientation="landscape", favorites=True, limit=1)
+    first = client.get("/api/images", params=filters).json()
+    assert first["collections"] == ["20261219_111112_other", "20261219_111111_batch"]
+    second = client.get("/api/images", params=filters | {"cursor": first["next_cursor"]}).json()
+    assert [(i["run_id"], i["filename"]) for i in first["items"] + second["items"]] == [
+        (name, "image_1_0.png"), (name, "image_0_0.png")]
+    assert second["next_cursor"] is None
+    for orientation, index in [("portrait", 4), ("square", 3)]:
+        page = client.get("/api/images", params=filters | {"orientation": orientation}).json()
+        assert [i["filename"] for i in page["items"]] == [f"image_{index}_0.png"]
+
+
 def test_direct_job_preserves_literal_prompt_and_validates_settings(studio):
     client, queue, _ = studio
     data = {"prompt": " #sky#\n[blue] ", "images_per_prompt": 4, "seed": 0}
@@ -132,7 +181,7 @@ def test_gallery_details_use_exact_render_then_fall_back_to_indexed_text(studio)
     detail = client.get(url)
     assert detail.status_code == 200
     assert detail.json() == {"prompt": "Literal #10", "seed": 0, "width": 768, "height": 512,
-                             "model": "qwen-image-2.1-turbo"}
+                             "model": "qwen-image-2.1-turbo", "favorite": False}
     sidecar.write_text("invalid")
     fallback = client.get(url).json()
     assert fallback["prompt"] == "Saved prompt" and fallback["width"] == 512

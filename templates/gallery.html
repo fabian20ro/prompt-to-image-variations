@@ -3,6 +3,18 @@
   <button type="button" aria-pressed="false">Collections</button>
 </div>
 <section id="image-list" aria-label="Newest images">
+  <div id="image-filters">
+    <label>Search prompts<input type="search" id="prompt-search" placeholder="Words or phrase"></label>
+    <label>Collection<select id="filter-collection"><option value="">All collections</option></select></label>
+    <label>Orientation<select id="filter-orientation">
+      <option value="">Any orientation</option>
+      <option value="portrait">Portrait</option>
+      <option value="landscape">Landscape</option>
+      <option value="square">Square</option>
+    </select></label>
+    <button id="favorites" type="button" aria-pressed="false">Favorites</button>
+    <button id="reset-filters" type="button">Reset filters</button>
+  </div>
   <div id="image-grid"></div>
   <p id="image-status" role="status"></p>
   <button type="button" class="btn-secondary" id="more-images" hidden>Load more</button>
@@ -13,6 +25,7 @@
     <img alt="">
     <section>
       <h2>Image details</h2>
+      <button id="favorite" aria-label="Favorite" aria-pressed="false" hidden>Favorite</button>
       <p id="render-info"></p>
       <p id="render-prompt"></p>
       <div id="reuse-actions">

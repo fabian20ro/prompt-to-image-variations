@@ -150,7 +150,11 @@ Open `http://localhost:8000`. **Create** starts in Direct mode:
 
 Create shows the 40 newest images. **Gallery → Images** shows the newest images first, with **Load more** for older results. **Collections** lists runs and archives. Both views share the queue.
 
-Open an image from either grid to inspect its prompt and render settings or jump to its collection. **Reuse prompt** opens Direct and **Create variations** opens Variations. Neither queues a job. Drafts stay in the browser tab; replacing a different prompt requires confirmation.
+In **Gallery → Images**, search for a word or phrase in the saved prompt, ignoring case. Combine **Favorites**, collection and orientation filters, or choose **Reset filters** to see everything again. Orientation uses saved dimensions; images with unknown dimensions appear only under **Any orientation**.
+
+Open an image from either grid to inspect its prompt and render settings or jump to its collection. Toggle **Favorite** to add or remove a star. Favorites are shared across browsers and survive restarts. A small `.favorite` file beside the image tracks that version without modifying the PNG.
+
+**Reuse prompt** opens Direct and **Create variations** opens Variations. Neither queues a job. Drafts stay in the browser tab; replacing a different prompt requires confirmation.
 
 **Regenerate** uses a random seed. **Reproduce** reuses the saved seed when the original Turbo prompt, model, size and seed are available. Both queue one image in a new collection, leaving the original untouched. If an older image lacks a saved prompt, Gallery shows the collection's numbered prompt when available and disables Reproduce.
 
