@@ -85,8 +85,40 @@ document.querySelector('#close-viewer').onclick = () => viewer.close();
 let cursor = null;
 let revision = 0;
 let selection = 0;
+const favorite = document.querySelector('#favorite');
+const favorites = document.querySelector('#favorites');
+const searchBox = document.querySelector('#prompt-search');
+const collectionFilter = document.querySelector('#filter-collection');
+const orientationFilter = document.querySelector('#filter-orientation');
+let searchTimer;
+searchBox.oninput = () => {
+  clearTimeout(searchTimer);
+  ++revision;
+  more.disabled = true;
+  searchTimer = setTimeout(resetResults, 250);
+};
+collectionFilter.onchange = orientationFilter.onchange = resetResults;
+document.querySelector('#reset-filters').onclick = () => {
+  searchBox.value = collectionFilter.value = orientationFilter.value = '';
+  favorites.ariaPressed = 'false';
+  resetResults();
+};
+favorites.onclick = () => {
+  favorites.ariaPressed = String(favorites.ariaPressed !== 'true');
+  resetResults();
+};
+viewer.onclose = () => {
+  if (location.hash === '#gallery' && document.activeElement === document.body) favorites.focus();
+};
+function resetResults() {
+  clearTimeout(searchTimer);
+  loaded = [];
+  cursor = null;
+  loadImages();
+}
 async function inspectImage(item, src) {
   const request = ++selection;
+  favorite.hidden = true;
   replaceDraft.hidden = true;
   actions.hidden = true;
   viewer.querySelector('img').src = src;
@@ -95,8 +127,8 @@ async function inspectImage(item, src) {
   info.textContent = 'Loading…';
   viewer.showModal();
   try {
-    const response = await fetch('/api/images/' + encodeURIComponent(item.run_id) + '/' +
-      encodeURIComponent(item.filename), {cache:'no-store'});
+    const url = '/api/images/' + encodeURIComponent(item.run_id) + '/' + encodeURIComponent(item.filename);
+    const response = await fetch(url, {cache:'no-store'});
     if (!response.ok) throw new Error();
     const detail = await response.json();
     if (request !== selection) return;
@@ -104,6 +136,25 @@ async function inspectImage(item, src) {
       detail.seed != null && 'Seed ' + detail.seed, detail.model].filter(Boolean).join(' · ');
     caption.textContent = detail.prompt || 'No saved prompt';
     renderActions(detail, request);
+    favorite.ariaPressed = String(detail.favorite);
+    favorite.hidden = favorite.disabled = false;
+    favorite.onclick = async () => {
+      favorite.disabled = true;
+      try {
+        const result = await fetch(url + '/favorite', {
+          method:'PUT', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(favorite.ariaPressed !== 'true')
+        });
+        if (!result.ok) throw new Error();
+        const saved = await result.json();
+        if (request === selection) favorite.ariaPressed = String(saved.favorite);
+        enterGallery();
+      } catch {
+        if (request === selection) document.querySelector('#render-status').textContent = 'Could not update favorite.';
+      } finally {
+        if (request === selection) favorite.disabled = false;
+      }
+    };
   } catch {
     if (request === selection) info.textContent = 'Image details unavailable.';
   }
@@ -125,6 +176,8 @@ function syncGrid(items) {
       tile.onclick = () => inspectImage(item, image.src);
     }
     const image = tile.firstElementChild;
+    tile.dataset.favorite = String(item.favorite);
+    tile.setAttribute('aria-label', (item.favorite ? 'Favorite: ' : '') + image.alt);
     const src = '/gallery/' + encodeURIComponent(item.run_id) + '/' +
       encodeURIComponent(item.filename) + '?v=' + item.version;
     if (image.getAttribute('src') !== src) image.src = src;
@@ -134,6 +187,12 @@ function syncGrid(items) {
 let loaded = [];
 async function loadImages(append = false) {
   const request = ++revision;
+  const params = new URLSearchParams();
+  if (favorites.ariaPressed === 'true') params.set('favorites', 'true');
+  if (searchBox.value.trim()) params.set('q', searchBox.value.trim());
+  if (collectionFilter.value) params.set('collection', collectionFilter.value);
+  if (orientationFilter.value) params.set('orientation', orientationFilter.value);
+  const filtered = params.size > 0;
   more.disabled = true;
   imageStatus.textContent = 'Loading…';
   try {
@@ -142,11 +201,20 @@ async function loadImages(append = false) {
     const items = append ? [...loaded] : [];
     let next = append ? cursor : null;
     do {
-      const url = '/api/images' + (next ? '?cursor=' + encodeURIComponent(next) : '');
+      if (next) params.set('cursor', next);
+      const url = '/api/images' + (params.size ? '?' + params : '');
       const response = await fetch(url, {cache:'no-store'});
       if (!response.ok) throw new Error();
       const page = await response.json();
       if (request !== revision) return;
+      if (!next) {
+        const selected = collectionFilter.value;
+        const names = new Set(page.collections);
+        if (selected) names.add(selected);
+        collectionFilter.replaceChildren(new Option('All collections', ''),
+          ...Array.from(names, name => new Option(name, name)));
+        collectionFilter.value = selected;
+      }
       items.push(...page.items);
       next = page.next_cursor;
       if (append || !oldest || page.items.some(item => keyFor(item) === oldest) ||
@@ -157,7 +225,8 @@ async function loadImages(append = false) {
     cursor = next;
     more.hidden = !cursor;
     more.textContent = 'Load more';
-    imageStatus.textContent = grid.children.length ? '' : 'No images yet. Create your first image in Create.';
+    imageStatus.textContent = grid.children.length ? '' : filtered
+      ? 'No matching images.' : 'No images yet. Create your first image in Create.';
   } catch {
     if (request !== revision) return;
     imageStatus.textContent = 'Could not load images.';

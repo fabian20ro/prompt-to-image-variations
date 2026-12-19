@@ -7,6 +7,7 @@ Or use installed Chrome: PLAYWRIGHT_CHANNEL=chrome
 
 import asyncio
 import os
+import re
 import socket
 import threading
 import time
@@ -713,6 +714,69 @@ def test_gallery_views_and_details(queue_site, browser_page, image_collection):
     page.get_by_role("button", name="Collections").click()
     expect(page.locator("#collections .prompt")).to_have_text("Blue hour")
     expect(tile).to_be_hidden()
+    assert not queue.get_state().pending
+
+
+@pytest.mark.parametrize("browser_page", [{}, {"viewport": {"width": 375, "height": 812}}], indirect=True)
+def test_gallery_favorite_flow(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index#gallery")
+    tile = page.locator("#image-grid button").first
+    tile.click()
+    favorite = page.get_by_role("button", name="Favorite", exact=True)
+    expect(favorite).to_have_attribute("aria-pressed", "false", timeout=1500)
+    favorite.click()
+    expect(favorite).to_have_attribute("aria-pressed", "true")
+    page.keyboard.press("Escape")
+    page.reload()
+    expect(tile).to_have_accessible_name(re.compile("Favorite"))
+    only = page.get_by_role("button", name="Favorites", exact=True)
+    only.click()
+    tile.click()
+    favorite.click()
+    expect(favorite).to_have_attribute("aria-pressed", "false")
+    expect(tile).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(only).to_be_focused()
+    expect(page.locator("#image-status")).to_contain_text("No matching images")
+    only.click()
+    expect(tile).to_be_visible()
+    assert not queue.get_state().pending
+
+
+@pytest.mark.parametrize("browser_page", [{}, {"viewport": {"width": 375, "height": 812}}], indirect=True)
+def test_gallery_search_and_reset(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    other = image_collection.parent / "20261219_111112_another"
+    other.mkdir()
+    (other / "image_0_0.png").write_bytes((image_collection / "image_0_0.png").read_bytes())
+    (other / "image_0.txt").write_text("Sunrise")
+    page.goto(url + "/index#gallery")
+    tiles = page.locator("#image-grid button")
+    expect(tiles).to_have_count(2)
+    query = page.get_by_role("searchbox", name="Search prompts")
+    expect(query).to_be_visible(timeout=1200)
+    query.fill("SUNRISE")
+    expect(tiles).to_have_count(1)
+    expect(tiles.first).to_have_accessible_name(re.compile(other.name))
+    collection = page.get_by_role("combobox", name="Collection", exact=True)
+    collection.select_option(image_collection.name)
+    expect(tiles).to_have_count(0)
+    query.fill("blue")
+    expect(tiles).to_have_count(1)
+    orientation = page.get_by_role("combobox", name="Orientation")
+    orientation.select_option("portrait")
+    expect(tiles).to_have_count(0)
+    orientation.select_option("landscape")
+    expect(tiles).to_have_count(1)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("button", name="Reset filters").click()
+    expect(tiles).to_have_count(2)
+    expect(query).to_have_value("")
+    expect(collection).to_have_value("")
+    expect(orientation).to_have_value("")
     assert not queue.get_state().pending
 
 

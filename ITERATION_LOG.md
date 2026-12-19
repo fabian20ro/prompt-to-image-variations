@@ -582,3 +582,8 @@ Built the shared Direct / Variations / Grammar composer and live 40-image grid i
 ### [2026-12-19] Gallery Images and Collections
 
 Stacked on Create (#97). Tested pagination across new arrivals, saved render details, draft-safe reuse, and non-destructive copies. A worker test reproduced an overwrite when a queued slot was filled before execution; the worker now creates a new collection instead. A partial sidecar cannot establish the original seed and prompt together. Full isolated suite including Chrome: 1259 passed, 2 warnings. Ruff passed. No live queue or models.
+
+
+### [2026-12-19] Gallery favorites, search and filters
+
+TDD via public API and Chrome desktop/mobile. Verified persisted favorite state across app instances, combined filters before cursor pagination, search reset and focus recovery after unfavoriting. Full isolated suite: 1265 passed, 2 warnings. Ruff passed. No live queue or inference. #97 merged during verification; master tree matched the tested base.
