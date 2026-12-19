@@ -90,3 +90,65 @@ def test_variations_render_fails_before_inkling_if_checkpoint_missing(studio, mo
     monkeypatch.setattr("requests.post", unexpected_request)
     result = PipelineExecutor().run_full_pipeline("Tea", generate_images=True, no_cache=True)
     assert not result.success and str(missing) in result.error
+
+
+def test_gallery_pages_are_stable_across_new_arrivals(studio):
+    import os
+    client, _, paths = studio
+    run = paths.prompts_dir / "20261219_111111_batch"
+    run.mkdir()
+    for i in range(3):
+        file = run / f"blue_sky_{i}_0.png"
+        file.touch()
+        os.utime(file, (101, 101))
+    page = client.get("/api/images?limit=2")
+    assert page.status_code == 200
+    first = page.json()
+    (run / "blue_sky_3_0.png").touch()
+    second = client.get("/api/images", params={"cursor": first["next_cursor"]}).json()
+    assert [i["filename"] for i in first["items"] + second["items"]] == [
+        "blue_sky_2_0.png", "blue_sky_1_0.png", "blue_sky_0_0.png"]
+    assert second["next_cursor"] is None
+    assert client.get("/api/images?cursor=oops").status_code == 400
+
+
+def test_gallery_details_use_exact_render_then_fall_back_to_indexed_text(studio):
+    client, _, paths = studio
+    run = paths.prompts_dir / "20261219_111111_batch"
+    run.mkdir()
+    (run / "art_test.metaprompt.json").write_text(json.dumps({
+        "user_prompt": "Original idea", "prefix": "art_test",
+        "image_generation": {"width": 512, "height": 768},
+    }))
+    (run / "art_test_10.txt").write_text("Saved prompt")
+    image = run / "art_test_10_2.png"
+    image.touch()
+    url = f"/api/images/{run.name}/{image.name}"
+    sidecar = image.with_suffix(".generation.json")
+    sidecar.write_text(json.dumps({
+        "prompt": "Literal #10", "seed": 0, "width": 768, "height": 512,
+        "checkpoint": "private path", "model": "qwen-image-2.1-turbo",
+    }))
+    detail = client.get(url)
+    assert detail.status_code == 200
+    assert detail.json() == {"prompt": "Literal #10", "seed": 0, "width": 768, "height": 512,
+                             "model": "qwen-image-2.1-turbo"}
+    sidecar.write_text("invalid")
+    fallback = client.get(url).json()
+    assert fallback["prompt"] == "Saved prompt" and fallback["width"] == 512
+    assert fallback["seed"] is None
+    image.unlink()
+    assert client.get(url).status_code == 404
+
+
+def test_gallery_does_not_claim_reproducibility_from_partial_sidecar(studio):
+    client, _, paths = studio
+    run = paths.prompts_dir / "20261219_111111_partial"
+    run.mkdir()
+    image = run / "image_0_0.png"
+    image.touch()
+    (run / "image_0.txt").write_text("Edited later")
+    image.with_suffix(".generation.json").write_text('{"seed":0,"model":"qwen-image-2.1-turbo"}')
+    response = client.get(f"/api/images/{run.name}/{image.name}").json()
+    assert response["prompt"] == "Edited later"
+    assert response["seed"] is None

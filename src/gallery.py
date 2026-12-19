@@ -115,7 +115,7 @@ def _build_card_html(
     if interactive:
         action_buttons = f'''
       <div class="card-actions">
-        <button class="btn-small btn-primary" onclick="generateImage(this, {prompt_idx}, {image_idx})">Generate</button>
+        <button class="btn-small btn-primary" onclick="generateImage(this, {prompt_idx}, {image_idx})">{'Generate copy' if exists else 'Generate'}</button>
         <button class="btn-small btn-secondary" onclick="enhanceImage(this, {prompt_idx}, {image_idx})">Enhance</button>
         <button class="btn-small btn-secondary" onclick="copyPrompt(this)">Copy</button>
       </div>'''
@@ -556,6 +556,8 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
     const card = document.querySelector(`[data-image="${{filename}}"]`);
     if (!card) return;
 
+    const generate = card.querySelector('.card-actions .btn-primary');
+    if (generate) generate.textContent = 'Generate copy';
     const placeholder = card.querySelector('.placeholder');
     if (placeholder) {{
       const link = document.createElement('a');

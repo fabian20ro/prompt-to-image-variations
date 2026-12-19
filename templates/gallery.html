@@ -1,0 +1,34 @@
+<div id="gallery-views" role="group" aria-label="Gallery view">
+  <button type="button" aria-pressed="true">Images</button>
+  <button type="button" aria-pressed="false">Collections</button>
+</div>
+<section id="image-list" aria-label="Newest images">
+  <div id="image-grid"></div>
+  <p id="image-status" role="status"></p>
+  <button type="button" class="btn-secondary" id="more-images" hidden>Load more</button>
+</section>
+<dialog id="viewer" aria-label="Image details">
+  <div class="viewer-body">
+    <button id="close-viewer" aria-label="Close image" autofocus>×</button>
+    <img alt="">
+    <section>
+      <h2>Image details</h2>
+      <p id="render-info"></p>
+      <p id="render-prompt"></p>
+      <div id="reuse-actions">
+        <button data-target="direct">Reuse prompt</button>
+        <button data-target="variations">Create variations</button>
+        <p>New collection · Regenerate with a random seed or reproduce with the saved seed.</p>
+        <button id="new-seed">Regenerate</button>
+        <button id="same-seed">Reproduce</button>
+        <span role="status" id="render-status"></span>
+      </div>
+      <div id="replace-draft" hidden>
+        <p>Replace your current Create draft?</p>
+        <button id="replace">Replace draft</button>
+        <button id="keep">Cancel</button>
+      </div>
+      <a id="open-run">Open collection →</a>
+    </section>
+  </div>
+</dialog>

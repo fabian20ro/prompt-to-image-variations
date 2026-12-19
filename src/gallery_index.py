@@ -321,6 +321,7 @@ document.addEventListener('DOMContentLoaded', function() {{
   }}
 
 {_studio_asset('create.js')}
+{_studio_asset('gallery.js')}
 }});
 
 // Delete gallery function (global so onclick can access it)
@@ -366,7 +367,7 @@ def _build_interactive_styles() -> str:
     /* Adjust container padding for status bar */
 ''' +
         LogPanel.css() +
-        IndexStyles.css() + _studio_asset('create.css')
+        IndexStyles.css() + _studio_asset('create.css') + _studio_asset('gallery.css')
     )
 
 
@@ -573,11 +574,14 @@ def _build_index_html(
 {form_html}
   <section id="gallery" {'hidden' if interactive else ''}>
     <h1>{'Gallery' if interactive else 'Image Prompt Generator'}</h1>
+    {_studio_asset('gallery.html') if interactive else ''}
+    <div id="collection-list" {'hidden' if interactive else ''}>
     <p class="subtitle">{run_count} generation runs</p>
 
     <div class="grid" id="collections">
 {active_cards_joined}
     </div>{archived_section}{flat_archive_section}
+    </div>
   </section>
 {log_panel_html}
   </div>

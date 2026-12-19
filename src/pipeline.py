@@ -854,6 +854,8 @@ class PipelineExecutor:
 
         prompt_text = prompt_file.read_text()
         output_path = output_dir / f"{prefix}_{prompt_idx}_{image_idx}.png"
+        if output_path.exists():
+            return PipelineResult(success=False, error="Image already exists; use a new collection.")
         seed = image_settings.get("seed")
         if seed is not None:
             seed += prompt_idx * image_settings.get("images_per_prompt", 1) + image_idx
