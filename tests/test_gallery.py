@@ -163,7 +163,7 @@ const vm = require('node:vm'), assert = require('node:assert/strict');
 
         # 1. Card level: interactive renders a Copy button, non-interactive does not.
         interactive_card = _build_card_html("x.png", "a prompt", 0, 0, exists=True, interactive=True)
-        assert '<button class="btn-small btn-secondary" onclick="copyPrompt(this)">Copy</button>' in interactive_card
+        assert 'onclick="copyPrompt(this)">Copy</button>' in interactive_card
         assert '>Generate copy<' in interactive_card and '>Enhance<' in interactive_card
         plain_card = _build_card_html("x.png", "a prompt", 0, 0, exists=True)
         assert '>Copy<' not in plain_card

@@ -158,6 +158,16 @@ Open an image from either grid to inspect its prompt and render settings or jump
 
 **Regenerate** uses a random seed. **Reproduce** reuses the saved seed when the original Turbo prompt, model, size and seed are available. Both queue one image in a new collection, leaving the original untouched. If an older image lacks a saved prompt, Gallery shows the collection's numbered prompt when available and disables Reproduce.
 
+### Visual privacy
+
+Use **Mark sensitive** in image details or inside a collection. **Mark collection sensitive** covers every current and future image in that run. **Mark collection safe** removes only the collection label; previously marked individual images stay sensitive. Labels are shared across browsers and stored as small `.sensitive` files alongside the results. Archived copies keep the labels they had when saved.
+
+By default, sensitive images are blurred and their captions hidden. A collection with any marked image also hides its shared title and grammar. **Show sensitive** reveals everything until you choose **Hide sensitive**. This preference persists without a timer and syncs across tabs for the same browser profile and site address. A different browser or address (for example, Tailscale instead of localhost) starts hidden.
+
+Check **Mark generated content as sensitive** before submitting Direct, Variations or Grammar. Sensitive drafts are masked after submission; use **Show sensitive** to resume editing. Regenerate, Reproduce and Generate copy inherit the source label.
+
+This is visual masking, not access control. Original files, direct URLs, API responses and page source remain accessible. Previously exported pages are snapshots; reopen the collection in the app for current labels.
+
 On macOS, move any existing Turbo folder from `~/Library/Caches/mflux/models/` into the Application Support location above or set `PROMPT_GEN_IMAGE_MODEL_PATH`. Image batches check the checkpoint before requesting a new grammar.
 
 Gallery features:

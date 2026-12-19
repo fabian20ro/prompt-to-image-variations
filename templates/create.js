@@ -6,6 +6,30 @@ const ratios = studio.querySelector('#ratios');
 const recent = document.querySelector('#recent');
 const modes = document.querySelector('#modes');
 const grammar = document.querySelector('#grammar');
+const privacyCheck = studio.elements.sensitive;
+const maskedDraft = document.querySelector('#masked-draft');
+function classifyDraft(enabled) {
+  privacyCheck.checked = enabled;
+  try { sessionStorage.setItem('create.sensitive', String(enabled)); } catch {}
+}
+function maskDraft() {
+  const mask = privacyCheck.checked && !document.documentElement.classList.contains('revealed') &&
+    Boolean(grammar.value || studio.elements.prompt.value || studio.elements.title.value);
+  maskedDraft.hidden = !mask;
+  studio.classList.toggle('masked', mask);
+  privacyCheck.disabled = mask;
+}
+privacyCheck.onchange = () => classifyDraft(privacyCheck.checked);
+maskedDraft.querySelector('button').onclick = () => {
+  for (const field of [studio.elements.prompt, grammar, studio.elements.title]) {
+    field.value = '';
+    field.dispatchEvent(new Event('input'));
+  }
+  picker.value = '';
+  classifyDraft(false);
+  maskDraft();
+};
+document.addEventListener('visibility-preference', maskDraft);
 for (const field of [studio.elements.prompt, grammar]) {
   const key = 'create.draft.' + field.name;
   try { field.value = sessionStorage.getItem(key) || ''; } catch {}
@@ -14,16 +38,29 @@ for (const field of [studio.elements.prompt, grammar]) {
   });
 }
 const picker = document.querySelector('#import');
+try { privacyCheck.checked = sessionStorage.getItem('create.sensitive') === 'true'; } catch {}
+maskDraft();
 const collections = document.querySelector('#collections');
 function listGrammars() {
   const previous = picker.value;
   picker.length = 1;
   for (const card of collections.querySelectorAll('[data-importable]')) {
     const id = card.pathname.split('/').pop();
-    picker.add(new Option(card.querySelector('.prompt').textContent, id, false, previous === id));
+    const masked = card.hasAttribute('data-private-text') && !document.documentElement.classList.contains('revealed');
+    const option = new Option(masked ? 'Sensitive collection' : card.querySelector('.prompt').textContent,
+      id, false, previous === id);
+    option.disabled = masked;
+    option.dataset.private = String(card.hasAttribute('data-private-text'));
+    picker.add(option);
   }
 }
 listGrammars();
+document.addEventListener('visibility-preference', listGrammars);
+document.addEventListener('labels-changed', () => {
+  refreshCollections();
+  refreshImages();
+  loadImages();
+});
 picker.onchange = async () => {
   const id = picker.value;
   const previous = grammar.value;
@@ -33,7 +70,9 @@ picker.onchange = async () => {
     if (!response.ok) throw new Error();
     const data = await response.json();
     if (picker.value !== id || previous !== grammar.value) return;
+    if (picker.selectedOptions[0]?.dataset.private === 'true') classifyDraft(true);
     grammar.value = data.grammar;
+    maskDraft();
     grammar.dispatchEvent(new Event('input'));
   } catch {
     showToast('Could not import grammar', 'error');
@@ -134,6 +173,7 @@ custom.oninput = () => {
 };
 studio.onsubmit = async event => {
   event.preventDefault();
+  if (!maskedDraft.hidden) return;
   const values = new FormData(studio);
   const [width, height] = selected(ratios).dataset.size.split('x').map(Number);
   const prompt = values.get('prompt');
@@ -141,6 +181,7 @@ studio.onsubmit = async event => {
   const data = {prompt, width, height, images_per_prompt: copies.hidden ? 1 : quantity(),
     seed: values.get('seed') === '' ? null : Number(values.get('seed'))};
   let url = '/api/generate-direct';
+  if (privacyCheck.checked) data.sensitive = true;
   if (mode === 'grammar') {
     url = '/api/generate-from-grammar';
     delete data.prompt;
@@ -154,6 +195,7 @@ studio.onsubmit = async event => {
   try {
     await withButtonBusy(submit, 'Queuing…', async () => {
       const result = await postJson(url, data);
+      maskDraft();
       showToast(result.message, 'success');
     });
   } catch (error) {
@@ -171,8 +213,9 @@ async function refreshImages() {
     if (!response.ok) throw new Error();
     const images = await response.json();
     if (revision !== latest) return;
-    const tiles = images.map(({run_id, filename, version}) => {
+    const tiles = images.map(({run_id, filename, version, sensitive}) => {
       const tile = document.createElement('a');
+      tile.dataset.sensitive = String(sensitive);
       tile.href = '/gallery/' + encodeURIComponent(run_id);
       const img = document.createElement('img');
       img.alt = 'View ' + filename;

@@ -266,6 +266,8 @@ def backup_run(run_dir: Path, saved_dir: Path, reason: str = "manual_archive") -
     if not run_dir.exists():
         raise ValueError(f"Run directory not found: {run_dir}")
 
+    from privacy import mark, sensitive
+
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     saved_dir.mkdir(parents=True, exist_ok=True)
 
@@ -298,6 +300,8 @@ def backup_run(run_dir: Path, saved_dir: Path, reason: str = "manual_archive") -
         dest_path = saved_dir / new_name
 
         # Copy with EXIF metadata embedding (overwrites if exists)
+        if sensitive(png_file):
+            mark(dest_path, True)
         _copy_with_exif(png_file, dest_path, metadata, prompt_text, reason)
         saved_files.append(dest_path)
 

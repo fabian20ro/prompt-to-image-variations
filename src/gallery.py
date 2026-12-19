@@ -19,6 +19,7 @@ from html_components import (
 )
 from metadata_manager import resolve_gallery_layout
 from utils import get_prompts_from_run
+from privacy import collection_button, collection_sensitive, privacy_head, sensitive
 
 
 def create_gallery(
@@ -74,7 +75,7 @@ def create_gallery(
                 if image_path.exists():
                     card = _build_card_html(
                         image_filename, escaped_prompt, prompt_idx, image_idx,
-                        exists=True, interactive=interactive
+                        exists=True, interactive=interactive, private=sensitive(image_path)
                     )
                 else:
                     card = _build_card_html(
@@ -89,6 +90,8 @@ def create_gallery(
 
     gallery_html = _build_gallery_html(
         prefix, cards_html, completed, total_images, grammar, raw_response_file,
+        private=collection_sensitive(output_dir),
+        private_text=any(output_dir.glob("*.sensitive")),
         interactive=interactive,
         run_id=run_id,
         user_prompt=user_prompt,
@@ -109,6 +112,7 @@ def _build_card_html(
     exists: bool,
     interactive: bool = False,
     no_image_expected: bool = False,
+    private: bool = False,
 ) -> str:
     """Build HTML for a single image card."""
     action_buttons = ""
@@ -117,15 +121,15 @@ def _build_card_html(
       <div class="card-actions">
         <button class="btn-small btn-primary" onclick="generateImage(this, {prompt_idx}, {image_idx})">{'Generate copy' if exists else 'Generate'}</button>
         <button class="btn-small btn-secondary" onclick="enhanceImage(this, {prompt_idx}, {image_idx})">Enhance</button>
-        <button class="btn-small btn-secondary" onclick="copyPrompt(this)">Copy</button>
+        <button class="btn-small btn-secondary copy-caption" onclick="copyPrompt(this)">Copy</button>
       </div>'''
 
     if exists:
-        # Use the prompt text as alt text for accessibility.
-        # `escaped_prompt` is already HTML-escaped, so it's safe to embed directly.
-        return f'''    <div class="card" data-image="{image_filename}" data-prompt-idx="{prompt_idx}" data-image-idx="{image_idx}">
+        label = 'Sensitive image' if private else escaped_prompt
+        flag = ' data-sensitive="true"' if private else ''
+        return f'''    <div class="card" data-image="{image_filename}" data-prompt-idx="{prompt_idx}" data-image-idx="{image_idx}"{flag}>
       <a href="{image_filename}" target="_blank">
-        <img src="{image_filename}" loading="lazy" alt="{escaped_prompt}">
+        <img src="{image_filename}" loading="lazy" alt="{label}">
       </a>
       <div class="prompt">{escaped_prompt}</div>{action_buttons}
     </div>'''
@@ -552,6 +556,32 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
     }});
   }}
 
+  document.addEventListener('labels-changed', event => {{
+    if (event.detail === RUN_ID) location.reload();
+  }});
+  function addSensitivityButton(card) {{
+    const actions = card.querySelector('.card-actions');
+    if (!actions || actions.querySelector('[data-mark]') || document.body.dataset.sensitive === 'true') return;
+    const button = document.createElement('button');
+    button.dataset.mark = '';
+    button.textContent = card.dataset.sensitive === 'true' ? 'Mark safe' : 'Mark sensitive';
+    button.onclick = async () => {{
+      button.disabled = true;
+      try {{
+        const url = '/api/images/' + encodeURIComponent(RUN_ID) + '/' + encodeURIComponent(card.dataset.image);
+        await window.saveSensitivity(url, card.dataset.sensitive !== 'true', RUN_ID);
+        location.reload();
+      }} catch {{
+        button.disabled = false;
+        showToast('Could not update sensitivity', 'error');
+      }}
+    }};
+    actions.append(button);
+  }}
+  document.querySelectorAll('.card[data-image]').forEach(card => {{
+    if (card.querySelector('img')) addSensitivityButton(card);
+  }});
+
   function updateImage(filename) {{
     const card = document.querySelector(`[data-image="${{filename}}"]`);
     if (!card) return;
@@ -568,6 +598,7 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
       img.loading = 'lazy';
       link.appendChild(img);
       placeholder.replaceWith(link);
+      addSensitivityButton(card);
     }} else {{
       const img = card.querySelector('img');
       if (img) img.src = filename + '?t=' + Date.now();
@@ -833,6 +864,8 @@ def _build_gallery_html(
     image_settings: dict | None = None,
     layout_settings: dict | None = None,
     grammar_history: list[dict] | None = None,
+    private: bool = False,
+    private_text: bool = False,
 ) -> str:
     """Build the complete gallery HTML document."""
     cards_joined = "\n".join(cards_html)
@@ -910,6 +943,7 @@ def _build_gallery_html(
     .status {{ color: #888; margin-bottom: 20px; }}
     .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }}
     .card {{ background: #2a2a2a; border-radius: 8px; overflow: hidden; }}
+    .card .card-actions {{ flex-wrap:wrap; }}
     .card img {{ width: 100%; aspect-ratio: 3/4; object-fit: cover; cursor: pointer; }}
     .card .placeholder {{ width: 100%; aspect-ratio: 3/4; background: #333; display: flex; align-items: center; justify-content: center; color: #666; }}
     .card .placeholder.no-image {{ aspect-ratio: 1/1; background: #252525; color: #555; font-size: 24px; font-weight: bold; }}
@@ -917,8 +951,11 @@ def _build_gallery_html(
     .card .prompt {{ padding: 12px; font-size: 13px; color: #aaa; max-height: 150px; overflow-y: auto; }}
 {extra_styles}
   </style>
+  {privacy_head()}
 </head>
-<body>{notifications}{nav_header}
+<body data-sensitive="{str(private).lower()}"{' data-private-text' if private_text else ''}>{notifications}{nav_header}
+  <button data-reveal>Show sensitive</button>
+  {collection_button(run_id, private) if interactive and run_id else ''}
   <h1>Gallery: {prefix}</h1>{prompt_display}{header_section}{grammar_section}{image_settings_html}{action_bar}{log_panel}
   <p class="status">Generated: {completed} / {total} images</p>
   <div class="grid">

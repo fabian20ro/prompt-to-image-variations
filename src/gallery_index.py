@@ -17,6 +17,9 @@ from html_components import (
 )
 
 
+from privacy import collection_button, collection_sensitive, privacy_head, sensitive
+
+
 def active_collections(prompts_dir: Path) -> list[dict]:
     # Scan active runs
     active_runs = []
@@ -171,6 +174,9 @@ def _extract_run_info(run_dir: Path, is_archive: bool = False) -> dict | None:
 
     return {
         "dir_name": run_dir.name,
+        "sensitive": collection_sensitive(run_dir),
+        "private_cover": bool(images and sensitive(images[0])),
+        "private_text": any(run_dir.glob("*.sensitive")),
         "timestamp": timestamp,
         "display_time": display_time,
         "user_prompt": metadata.get("display_title") or metadata.get("user_prompt", "Unknown prompt"),
@@ -241,6 +247,7 @@ def _extract_flat_archive_infos(saved_dir: Path, interactive: bool = False) -> l
             "first_image": first_image,
             "backup_reason": backup_reason,
             "is_flat_archive": True,
+            "private_text": any(sensitive(image) for image in archive.get("images", [])),
         })
 
     return result
@@ -427,6 +434,13 @@ def _build_card_html(run: dict, interactive: bool, is_archive: bool = False) -> 
     revision_label = ("Direct" if not revisions else
                       f"{revisions} grammar revision{'s' if revisions != 1 else ''}")
     source = ' data-importable' if interactive and not is_archive and run.get("has_grammar") else ''
+    control = ""
+    if interactive and not is_archive:
+        control = collection_button(run["dir_name"], run.get("sensitive", False))
+    if run.get("sensitive") or run.get("private_cover"):
+        source += ' data-sensitive="true"'
+    if run.get("private_text"):
+        source += ' data-private-text'
     return f'''    <a href="{gallery_href}" class="{card_class}"{source}>
       <div class="thumbnail">
         {thumbnail_html}{badge_html}{delete_btn_html}
@@ -438,6 +452,7 @@ def _build_card_html(run: dict, interactive: bool, is_archive: bool = False) -> 
           <span class="stats">{run["image_count"]} {'image' if run['image_count'] == 1 else 'images'} | {run["prompt_count"]} {'prompt' if run['prompt_count'] == 1 else 'prompts'}</span>
           <span class="grammar-revisions">{revision_label}</span>
           <span class="model">{run["model"]}</span>
+          {control}
         </div>
       </div>
     </a>'''
@@ -469,7 +484,10 @@ def _build_flat_archive_card_html(archive: dict, interactive: bool) -> str:
 
     badge_html = f'<span class="archive-badge">{reason_label}</span>'
 
-    return f'''    <div class="card archive flat-archive">
+    flags = ' data-private-text' if archive.get("private_text") else ''
+    if first_image and sensitive(first_image):
+        flags += ' data-sensitive="true"'
+    return f'''    <div class="card archive flat-archive"{flags}>
       <div class="thumbnail">
         {thumbnail_html}{badge_html}
       </div>
@@ -567,11 +585,13 @@ def _build_index_html(
     .empty {{ color: #666; text-align: center; padding: 60px 20px; }}
 {extra_styles}
   </style>
+  {privacy_head()}
 </head>
 <body>
 {notifications_html}
   <div class="container">
 {form_html}
+    {'' if interactive else '<button data-reveal>Show sensitive</button>'}
   <section id="gallery" {'hidden' if interactive else ''}>
     <h1>{'Gallery' if interactive else 'Image Prompt Generator'}</h1>
     {_studio_asset('gallery.html') if interactive else ''}

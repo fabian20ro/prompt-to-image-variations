@@ -1,6 +1,7 @@
 body { background:#101416; color:#edf2f2; padding:0 4vw 122px; }
 .container { max-width:1180px; }
 .studio-head, .studio-actions, .controls, #create fieldset { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+#generate-form.masked :is(#brief,#grammar-fields,[type=submit]) { display:none !important; }
 .studio-head, .studio-actions { justify-content:space-between; }
 .studio-head { padding:18px 0; border-bottom:1px solid #303939; margin-bottom:22px; }
 .studio-head h1 { font-size:21px; margin:0; letter-spacing:-.7px; }

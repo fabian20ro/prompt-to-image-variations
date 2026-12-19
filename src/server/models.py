@@ -63,6 +63,7 @@ class QueueState(BaseModel):
 
 class DirectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    sensitive: bool = False
 
     prompt: str = Field(min_length=1, max_length=5000)
     images_per_prompt: int = Field(1, ge=1, le=100)
@@ -74,6 +75,7 @@ class DirectRequest(BaseModel):
 class GenerateRequest(BaseModel):
     """Request to start a new generation pipeline."""
     model_config = ConfigDict(extra="forbid")
+    sensitive: bool = False
 
     prompt: str = Field(..., min_length=1, max_length=5000)
     count: int = Field(50, ge=1, le=10000)
@@ -154,6 +156,7 @@ class GalleryLayoutUpdateRequest(BaseModel):
 class GenerateFromGrammarRequest(BaseModel):
     """Request to create a run directly from pasted Tracery grammar."""
     model_config = ConfigDict(extra="forbid")
+    sensitive: bool = False
 
     grammar: str = Field(..., min_length=2)
     generate_images: bool = False
@@ -191,6 +194,8 @@ class QueueTaskSummary(BaseModel):
     def from_task(cls, task: Task) -> "QueueTaskSummary":
         params = task.params
         preview = params.get("prompt") or params.get("title") or ""
+        if params.get("sensitive"):
+            preview = "Sensitive collection"
         if task.type in (TaskType.GENERATE_IMAGE, TaskType.ENHANCE_IMAGE):
             prompt_idx, image_idx = params.get("prompt_idx"), params.get("image_idx", 0)
             if isinstance(prompt_idx, int) and isinstance(image_idx, int):

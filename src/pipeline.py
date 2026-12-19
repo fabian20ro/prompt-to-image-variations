@@ -35,6 +35,7 @@ from metadata_manager import (
     resolve_gallery_layout,
 )
 from utils import backup_run, get_prompts_from_run, run_has_images
+from privacy import collection_sensitive
 
 
 class ProgressCallback(Protocol):
@@ -88,12 +89,13 @@ class PipelineResult:
 def _legacy_run_error(directory: Path | None, creating: bool = False) -> PipelineResult | None:
     if directory is None or not directory.exists():
         return None
-    if creating and any(file.suffix != ".log" for file in directory.iterdir()):
+    artifacts = any(file.suffix != ".log" and file.name != ".sensitive" for file in directory.iterdir())
+    if creating and artifacts:
         return PipelineResult(success=False, error="Output directory already contains artifacts. Choose a new run; resume existing images via --from-prompts.")
     try:
         meta = MetadataManager.load(directory)
     except MetadataNotFoundError:
-        if not any(file.suffix != ".log" for file in directory.iterdir()):
+        if not artifacts:
             return None
         model = None
     else:
@@ -184,9 +186,10 @@ class PipelineExecutor:
         except (OSError, ValueError) as exc:
             return PipelineResult(success=False, error=str(exc))
         cache_msg = " (ignoring cache)" if no_cache else ""
+        preview = "" if output_dir and collection_sensitive(output_dir) else f" for: {prompt[:50]}"
         self.on_progress(
             "generating_grammar", 0, 1,
-            f"Generating grammar{cache_msg} for: {prompt[:50]}..."
+            f"Generating grammar{cache_msg}{preview}..."
         )
 
         try:
@@ -757,6 +760,7 @@ class PipelineExecutor:
 
             for image_file in output_dir.glob(f"{prefix}_*_*.png"):
                 image_file.unlink(missing_ok=True)
+                image_file.with_suffix(".sensitive").unlink(missing_ok=True)
 
         self.on_progress("expanding_prompts", 0, count, f"Regenerating {count} prompts...")
 

@@ -22,6 +22,7 @@ sys.path.insert(0, str(SRC_DIR))
 
 from config import paths
 from render_info import render_info
+from privacy import mark, sensitive
 from pipeline import PipelineExecutor, PipelineResult
 from grammar_generator import hash_prompt
 from utils import delete_run
@@ -151,6 +152,12 @@ def create_executor() -> PipelineExecutor:
     )
 
 
+def start_collection(output: Path, params: dict) -> None:
+    set_log_file(output / f"{params.get('prefix', 'image')}_worker.log")
+    if params.get("sensitive"):
+        mark(output, True)
+
+
 def run_generate_pipeline(params: dict):
     """Run full generation pipeline: LLM -> Tracery -> Images."""
     prompt = params["prompt"]
@@ -172,12 +179,12 @@ def run_generate_pipeline(params: dict):
     # Precompute output directory so logs include full pipeline execution.
     run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_output_dir = paths.prompts_dir / f"{run_timestamp}_{hash_prompt(prompt, width, height, temperature)}"
-    set_log_file(run_output_dir / f"{prefix}_worker.log")
-    log_to_file(f"Starting generation pipeline for: {prompt[:100]}...")
+    start_collection(run_output_dir, params)
+    log_to_file("Starting generation pipeline")
 
     executor = create_executor()
 
-    with Heartbeat(f"Generating pipeline for: {prompt[:30]}..."):
+    with Heartbeat("Generating pipeline"):
         result = executor.run_full_pipeline(
             prompt=prompt,
             count=count,
@@ -210,7 +217,7 @@ def run_generate_pipeline(params: dict):
 def run_direct(params: dict):
     run_id = f"{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex[:12]}"
     output = paths.prompts_dir / run_id
-    set_log_file(output / "image_worker.log")
+    start_collection(output, params)
     with Heartbeat("Rendering direct prompt"):
         result = create_executor().run_from_grammar_text(
             grammar=None, source="direct", user_prompt=params["prompt"],
@@ -240,12 +247,11 @@ def run_generate_from_grammar(params: dict):
 
     run_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     run_output_dir = paths.prompts_dir / f"{run_timestamp}_{hash_prompt(grammar)}"
-    set_log_file(run_output_dir / f"{prefix}_worker.log")
-    log_to_file(f"Starting grammar import for: {title[:100]}")
+    start_collection(run_output_dir, params)
 
     executor = create_executor()
 
-    with Heartbeat(f"Creating gallery from grammar: {title[:30]}..."):
+    with Heartbeat("Creating gallery from grammar"):
         result = executor.run_from_grammar_text(
             grammar=grammar,
             count=count,
@@ -341,7 +347,8 @@ def run_generate_image(params: dict):
             if not info["prompt"].strip():
                 emit_result(False, error="No saved prompt for this image")
                 return
-            return run_direct({"prompt": info["prompt"], "width": info["width"] or 864,
+            return run_direct({"prompt": info["prompt"], "sensitive": sensitive(original),
+                               "width": info["width"] or 864,
                                "height": info["height"] or 1152})
         set_log_file(output_dir / f"{prefix}_worker.log")
         log_to_file(f"Generating single image: prompt_idx={prompt_idx}, image_idx={image_idx}")

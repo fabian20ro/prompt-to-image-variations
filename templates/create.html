@@ -1,6 +1,7 @@
 <header class="studio-head">
   <h1><span aria-hidden="true">◈</span> Studio</h1>
   <nav aria-label="Workspace"><a href="#create">Create</a><a href="#gallery">Gallery</a></nav>
+  <button type="button" data-reveal>Show sensitive</button>
 </header>
 <main id="create">
   <form id="generate-form">
@@ -10,6 +11,7 @@
       <button type="button" data-mode="grammar" aria-pressed="false">Grammar</button>
     </div>
     <p id="hint">Render the exact text with Qwen Turbo. No prompt expansion.</p>
+    <div id="masked-draft" hidden>Sensitive draft · Show sensitive to edit or <button type="button">Clear draft</button></div>
     <div id="brief">
     <label for="prompt">Prompt</label>
     <textarea id="prompt" name="prompt" maxlength="5000" rows="3" required placeholder="Describe an image or paste a finished prompt…"></textarea>
@@ -41,6 +43,7 @@
         <button type="button" data-size="1280x720">16:9</button>
       </fieldset>
     </div>
+    <label><input name="sensitive" type="checkbox"> Mark generated content as sensitive</label>
     <div class="studio-actions">
       <details><summary>Advanced</summary>
         <div id="variation-options" hidden>
