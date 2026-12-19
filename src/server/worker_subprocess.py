@@ -21,6 +21,7 @@ SRC_DIR = Path(__file__).parent.parent
 sys.path.insert(0, str(SRC_DIR))
 
 from config import paths
+from render_info import render_info
 from pipeline import PipelineExecutor, PipelineResult
 from grammar_generator import hash_prompt
 from utils import delete_run
@@ -333,6 +334,15 @@ def run_generate_image(params: dict):
     try:
         metadata = MetadataManager.load(output_dir)
         prefix = metadata.prefix
+        # A second queued request may arrive after an empty slot has been filled.
+        original = output_dir / f"{prefix}_{prompt_idx}_{image_idx}.png"
+        if original.exists():
+            info = render_info(original)
+            if not info["prompt"].strip():
+                emit_result(False, error="No saved prompt for this image")
+                return
+            return run_direct({"prompt": info["prompt"], "width": info["width"] or 864,
+                               "height": info["height"] or 1152})
         set_log_file(output_dir / f"{prefix}_worker.log")
         log_to_file(f"Generating single image: prompt_idx={prompt_idx}, image_idx={image_idx}")
     except MetadataError as e:

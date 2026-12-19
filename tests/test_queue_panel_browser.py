@@ -635,6 +635,7 @@ def test_studio_import_existing_gallery_and_mobile_layout(queue_site, browser_pa
     expect(page.get_by_label("Tracery grammar")).to_have_value(grammar)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.get_by_role("link", name="Gallery", exact=True).click()
+    page.get_by_role("button", name="Collections").click()
     expect(page.locator("#gallery .prompt")).to_have_text("Quiet train")
 
 
@@ -672,3 +673,122 @@ def test_studio_keeps_composer_accessible_while_browsing(queue_site, browser_pag
     expect(link).to_be_in_viewport(timeout=1000)
     link.click()
     expect(page.get_by_label("Prompt", exact=True)).to_be_in_viewport()
+
+
+@pytest.fixture
+def image_collection(tmp_path, queue_site):
+    import json
+    from PIL import Image
+
+    run = tmp_path / "prompts" / "20261219_111111_test"
+    run.mkdir()
+    (run / "image.metaprompt.json").write_text(json.dumps({
+        "user_prompt": "Blue hour", "prefix": "image", "count": 1, "source": "direct",
+    }))
+    (run / "image_gallery.html").touch()
+    image = run / "image_0_0.png"
+    Image.new("RGB", (16, 16)).save(image)
+    image.with_suffix(".generation.json").write_text(json.dumps({
+        "prompt": "#Blue <hour>", "width": 768, "height": 512, "seed": 0,
+        "model": "qwen-image-2.1-turbo",
+    }))
+    return run
+
+
+@pytest.mark.parametrize("browser_page", [{}, {"viewport": {"width": 375, "height": 812}}], indirect=True)
+def test_gallery_views_and_details(queue_site, browser_page, image_collection):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index#gallery")
+    expect(page.get_by_role("button", name="Images", exact=True)).to_be_visible(timeout=1500)
+    tile = page.locator("#image-grid button").first
+    tile.click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("#Blue <hour>")
+    expect(dialog).to_contain_text("Seed 0")
+    expect(dialog).to_contain_text("768 × 512")
+    assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+    page.keyboard.press("Escape")
+    expect(tile).to_be_focused()
+    page.get_by_role("button", name="Collections").click()
+    expect(page.locator("#collections .prompt")).to_have_text("Blue hour")
+    expect(tile).to_be_hidden()
+    assert not queue.get_state().pending
+
+
+@pytest.mark.parametrize("target", ["Reuse prompt", "Create variations"])
+def test_gallery_reuse_is_an_editable_draft(queue_site, image_collection, browser_page, target):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index")
+    page.get_by_label("Prompt", exact=True).fill("Work in progress")
+    page.get_by_role("button", name="8", exact=True).click()
+    page.get_by_role("link", name="Gallery", exact=True).click()
+    page.locator("#image-grid button").first.click()
+    action = page.get_by_role("button", name=target)
+    action.click(timeout=1700)
+    page.get_by_role("button", name="Cancel", exact=True).click()
+    expect(page.get_by_label("Prompt", exact=True)).to_have_value("Work in progress")
+    action.click()
+    page.get_by_role("button", name="Replace draft").click()
+    expect(page.get_by_label("Prompt", exact=True)).to_have_value("#Blue <hour>")
+    assert not queue.get_state().pending
+    if target == "Reuse prompt":
+        page.get_by_role("button", name="Generate 1 image").click()
+        expect(page.locator("#queue-text")).to_contain_text("1 waiting")
+        job, = queue.get_state().pending
+        assert job.params == {"prompt": "#Blue <hour>", "width": 768, "height": 512,
+                              "seed": None, "images_per_prompt": 1}
+    else:
+        expect(page.get_by_role("button", name="Create 50 prompts")).to_be_visible()
+
+
+@pytest.mark.parametrize("action,seed", [("Regenerate", None), ("Reproduce", 0)])
+def test_gallery_rerender_queues_direct_without_mutating_source(queue_site, image_collection, browser_page, action, seed):
+    url, queue = queue_site
+    page = browser_page
+    original = {p.name: p.read_bytes() for p in image_collection.iterdir()}
+    page.goto(url + "/index#gallery")
+    page.locator("#image-grid button").first.click()
+    page.get_by_role("button", name=action, exact=True).click(timeout=1500)
+    expect(page.locator("#queue-text")).to_contain_text("1 waiting")
+    task, = queue.get_state().pending
+    assert task.type == "generate_direct"
+    assert task.params == {"prompt": "#Blue <hour>", "width": 768, "height": 512,
+                           "seed": seed, "images_per_prompt": 1}
+    assert original == {p.name: p.read_bytes() for p in image_collection.iterdir()}
+
+
+def test_gallery_load_more_keeps_selection_when_new_images_arrive(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    for i in range(1, 42):
+        (image_collection / f"image_{i}_0.png").touch()
+    page.goto(url + "/index#gallery")
+    tiles = page.locator("#image-grid button")
+    expect(tiles).to_have_count(40)
+    page.get_by_role("button", name="Load more").click()
+    expect(tiles).to_have_count(42)
+    tiles.last.click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("#Blue <hour>")
+    new_image = image_collection / "image_42_0.png"
+    new_image.touch()
+    queue.notify_image_ready(image_collection.name, new_image.name)
+    expect(tiles).to_have_count(43, timeout=2500)
+    expect(tiles.first.locator("img")).to_have_attribute("alt", f"View image_42_0.png in {image_collection.name}")
+    expect(dialog).to_contain_text("#Blue <hour>")
+    page.keyboard.press("Escape")
+    expect(tiles.last).to_be_focused()
+
+
+def test_gallery_controls_from_recent_and_collection(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    (image_collection / "image_0.txt").write_text("Prompt")
+    page.goto(url + "/index")
+    page.locator("#recent img").first.click()
+    expect(page.get_by_role("dialog")).to_contain_text("#Blue <hour>", timeout=1800)
+    page.get_by_role("link", name="Open collection").click()
+    expect(page.get_by_role("button", name="Generate copy")).to_be_visible(timeout=1800)
+    assert not queue.get_state().pending

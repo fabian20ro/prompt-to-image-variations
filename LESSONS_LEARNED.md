@@ -31,6 +31,8 @@ move it to the Archive section at the bottom with a date and reason.
 
 ## Code Patterns & Pitfalls
 
+**[2026-12-19] Keep render provenance together** — Numbered prompts can change after rendering. Never pair a fallback prompt with a seed from an incomplete generation sidecar for reproduction.
+
 **[2026-11-08]** Treat queue SSE events as invalidations, not newer-than-HTTP state — A delayed event can overwrite a newer REST snapshot, just as a delayed HTTP response can overwrite newer events. The shared panel uses a coalesced authoritative snapshot reader with invalidation tracking, stable task-ID DOM nodes, and subscriptions restored on reconnect. Keep actions disabled until a fresh reconnect snapshot arrives. Real-browser regressions reproduce both ordering directions and the stale-action window.
 
 **[2026-11-08]** Heartbeats are liveness, not progress — Ignore heartbeat progress before persistence/notification; filtering only in the UI still lets reloads restore `0/0`. Verified through the real worker loop with an external child-process fake and a persisted queue snapshot.

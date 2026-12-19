@@ -175,10 +175,15 @@ async function refreshImages() {
       const tile = document.createElement('a');
       tile.href = '/gallery/' + encodeURIComponent(run_id);
       const img = document.createElement('img');
-      img.alt = 'Open gallery for ' + filename;
+      img.alt = 'View ' + filename;
       img.loading = 'lazy';
       img.src = tile.href + '/' + encodeURIComponent(filename) + '?v=' + version;
       tile.append(img);
+      tile.onclick = event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        inspectImage({run_id, filename}, img.src);
+      };
       return tile;
     });
     recent.replaceChildren(...tiles);

@@ -148,7 +148,11 @@ Open `http://localhost:8000`. **Create** starts in Direct mode:
 - **Variations** uses Inkling and Tracery. Review the prompts in a gallery first (default), or check **Generate images automatically**. The submit button shows the total number of images.
 - **Grammar** accepts pasted JSON or imports a grammar from an existing gallery. Preview three sample expansions without queueing work. Rendering is optional.
 
-The Create grid shows the 40 newest images, linking to their galleries. The prompt and grammar drafts stay in the current browser tab. **Gallery** lists runs and archives. Both views share the queue.
+Create shows the 40 newest images. **Gallery → Images** shows the newest images first, with **Load more** for older results. **Collections** lists runs and archives. Both views share the queue.
+
+Open an image from either grid to inspect its prompt and render settings or jump to its collection. **Reuse prompt** opens Direct and **Create variations** opens Variations. Neither queues a job. Drafts stay in the browser tab; replacing a different prompt requires confirmation.
+
+**Regenerate** uses a random seed. **Reproduce** reuses the saved seed when the original Turbo prompt, model, size and seed are available. Both queue one image in a new collection, leaving the original untouched. If an older image lacks a saved prompt, Gallery shows the collection's numbered prompt when available and disables Reproduce.
 
 On macOS, move any existing Turbo folder from `~/Library/Caches/mflux/models/` into the Application Support location above or set `PROMPT_GEN_IMAGE_MODEL_PATH`. Image batches check the checkpoint before requesting a new grammar.
 

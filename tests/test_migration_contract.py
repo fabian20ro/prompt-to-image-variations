@@ -540,3 +540,19 @@ def test_direct_worker_and_imported_grammar_render_sequential_seeds(direct, monk
     assert meta["prompt_model"] is None and meta["count"] == 1
     assert json.loads((run / "image_0_1.generation.json").read_text())["seed"] == 1
     assert "image_0_1.png" in (run / "image_gallery.html").read_text()
+
+    if direct:
+        original = run / "image_0_0.png"
+        original.write_bytes(b"untouched original")
+        (run / "image_0.txt").write_text("Later revision")
+        try:
+            worker.TASK_HANDLERS["generate_image"]({"run_id": run.name, "prompt_idx": 0})
+        finally:
+            worker.close_log_file()
+        result = json.loads(capsys.readouterr().out.splitlines()[-1])
+        assert original.read_bytes() == b"untouched original"
+        assert result["success"] and result["data"]["run_id"] != run.name
+        new_run = paths.prompts_dir / result["data"]["run_id"]
+        assert (new_run / "image_0.txt").read_text() == prompt
+        assert (new_run / "image_0_0.png").exists()
+        assert rendered[-1][0] == prompt
