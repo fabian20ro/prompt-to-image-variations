@@ -26,7 +26,7 @@ maskedDraft.querySelector('button').onclick = () => {
     field.dispatchEvent(new Event('input'));
   }
   picker.value = '';
-  classifyDraft(false);
+  classifyDraft(privacyCheck.defaultChecked);
   maskDraft();
 };
 document.addEventListener('visibility-preference', maskDraft);
@@ -38,7 +38,10 @@ for (const field of [studio.elements.prompt, grammar]) {
   });
 }
 const picker = document.querySelector('#import');
-try { privacyCheck.checked = sessionStorage.getItem('create.sensitive') === 'true'; } catch {}
+try {
+  const saved = sessionStorage.getItem('create.sensitive');
+  if (saved !== null) privacyCheck.checked = saved === 'true';
+} catch {}
 maskDraft();
 const collections = document.querySelector('#collections');
 let grammarCards = collections.querySelectorAll('[data-importable]');
@@ -104,6 +107,7 @@ const temperature = document.querySelector('#temperature');
 let mode = 'direct';
 const batches = new Map();
 const selected = group => group.querySelector('[aria-pressed=true]');
+const defaultSize = selected(ratios).dataset.size;
 function navigate() {
   const gallery = location.hash === '#gallery';
   document.querySelector('#gallery').hidden = !gallery;
@@ -158,6 +162,15 @@ modes.onclick = event => {
 count.oninput = automatic.onchange = updateAction;
 function selectButton(group, target) {
   for (const btn of group.querySelectorAll('button')) btn.setAttribute('aria-pressed', btn === target);
+  if (group === ratios) {
+    ratios.querySelector('#ratio-resolution').textContent = resolutionLabel(target);
+  }
+}
+function resolutionLabel(button) {
+  return button.dataset.size.replace('x', ' × ') + ' px';
+}
+for (const button of ratios.querySelectorAll('button')) {
+  button.title = resolutionLabel(button);
 }
 for (const group of [copies, ratios]) {
   selectButton(group, selected(group));

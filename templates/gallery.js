@@ -52,7 +52,7 @@ function reuse(detail, target) {
     automatic.checked = false;
     studio.elements.seed.value = '';
     const size = hasSize(detail) ?
-      detail.width + 'x' + detail.height : '864x1152';
+      detail.width + 'x' + detail.height : defaultSize;
     ratios.querySelector('.original-size')?.remove();
     let button = ratios.querySelector('[data-size="' + size + '"]');
     if (!button) {

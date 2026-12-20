@@ -185,7 +185,7 @@ Use **Mark sensitive** in image details or inside a collection. **Mark collectio
 
 By default, sensitive images are blurred and their captions hidden. A collection with any marked image also hides its shared title and grammar. **Show sensitive** reveals everything until you choose **Hide sensitive**. This preference persists without a timer and syncs across tabs for the same browser profile and site address. A different browser or address (for example, Tailscale instead of localhost) starts hidden.
 
-Check **Mark generated content as sensitive** before submitting Direct, Variations or Grammar. Sensitive drafts are masked after submission; use **Show sensitive** to resume editing. Regenerate, Reproduce and Generate copy inherit the source label.
+Create defaults to **9:16 (720 × 1280 px)** with **Mark generated content as sensitive** checked. Hover over a ratio to preview its dimensions. Uncheck the box to opt out for the tab session. Sensitive drafts are masked after submission; use **Show sensitive** to resume editing. Regenerate, Reproduce and Generate copy inherit the source label.
 
 This is visual masking, not access control. Original files, direct URLs, API responses and page source remain accessible. Previously exported pages are snapshots; reopen the collection in the app for current labels.
 
