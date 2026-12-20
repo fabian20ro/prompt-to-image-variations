@@ -336,6 +336,7 @@ document.addEventListener('DOMContentLoaded', function() {{
 
 {_studio_asset('create.js')}
 {_studio_asset('gallery.js')}
+{_studio_asset('bulk.js')}
 }});
 
 // Delete gallery function (global so onclick can access it)

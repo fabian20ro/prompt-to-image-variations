@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -60,6 +60,26 @@ class QueueState(BaseModel):
 
 
 # API Request Models
+
+class SelectedCollection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: str = Field(pattern=r"^\d{8}_\d{6}_[^/\\\x00]+$", max_length=255)
+
+
+class SelectedImage(SelectedCollection):
+    filename: str = Field(pattern=r"^[^/\\\x00]+_\d+_\d+\.png$", max_length=255)
+    version: str = Field(pattern=r"^-?\d{1,20}$")
+
+
+class BulkImages(BaseModel):
+    action: Literal["favorite", "unfavorite", "sensitive", "safe"]
+    items: list[SelectedImage] = Field(min_length=1, max_length=500)
+
+
+class BulkCollections(BaseModel):
+    action: Literal["sensitive", "safe"]
+    items: list[SelectedCollection] = Field(min_length=1, max_length=500)
+
 
 class DirectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")

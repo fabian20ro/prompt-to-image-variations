@@ -225,6 +225,57 @@ def test_collection_filters_cover_both_archive_formats(studio):
     assert client.get("/api/collections?scope=all").text.count('class="prompt"') == 3
 
 
+def test_bulk_favorites_skip_replaced_images_and_reject_invalid_paths(studio):
+    import os
+    client, queue, paths = studio
+    run = paths.prompts_dir / "20261219_111111_batch"
+    run.mkdir()
+    for i in range(3):
+        (run / f"image_{i}_0.png").touch()
+    items = [{k: item[k] for k in ("run_id", "filename", "version")}
+             for item in client.get("/api/images").json()["items"]]
+    os.utime(run / items[1]["filename"], (101, 101))
+    url = "/api/images/bulk"
+    body = {"action": "favorite", "items": items}
+    for bad in [{"run_id": run.name + "/.."}, {"filename": "../image_0_0.png"}]:
+        assert client.post(url, json=body | {"items": [items[0], items[1] | bad]}).status_code == 422
+    assert client.get("/api/images?favorites=true").json()["items"] == []
+    result = client.post(url, json=body)
+    assert result.status_code == 200
+    assert result.json()["failed"] == [{"index": 1, "reason": "Image changed"}]
+    assert {i["filename"] for i in client.get("/api/images?favorites=true").json()["items"]} == {
+        items[0]["filename"], items[2]["filename"]}
+    client.post(url, json=body | {"action": "unfavorite"})
+    assert client.get("/api/images?favorites=true").json()["items"] == []
+    assert not queue.get_state().pending
+
+
+def test_bulk_sensitivity_preserves_individual_marks_and_skips_archives(studio):
+    client, _, paths = studio
+    runs = [f"20261219_11111{i}_test" for i in range(3)]
+    for name in runs:
+        run = paths.prompts_dir / name
+        run.mkdir()
+        (run / "image_0_0.png").touch()
+    (run / "image.metaprompt.json").write_text('{"backup_info":{"is_backup":true}}')
+    images = [{k: item[k] for k in ("run_id", "filename", "version")}
+              for item in client.get("/api/images").json()["items"]]
+    albums = [{"run_id": name} for name in runs]
+    def apply(kind, action, items):
+        response = client.post(f"/api/{kind}/bulk", json={"action": action, "items": items})
+        assert response.status_code == 200
+        return [error["index"] for error in response.json()["failed"]]
+
+    assert apply("images", "sensitive", images) == []
+    assert apply("collections", "sensitive", albums) == [2]
+    assert apply("collections", "safe", albums[:1]) == []
+    failures = apply("images", "safe", images)
+    assert [images[i]["run_id"] for i in failures] == [runs[1]]
+    assert apply("collections", "safe", albums) == [2]
+    remaining = client.get("/api/images?visibility=sensitive").json()["items"]
+    assert [i["run_id"] for i in remaining] == [runs[1]]
+
+
 def test_direct_job_preserves_literal_prompt_and_validates_settings(studio):
     client, queue, _ = studio
     data = {"prompt": " #sky#\n[blue] ", "images_per_prompt": 4, "seed": 0}

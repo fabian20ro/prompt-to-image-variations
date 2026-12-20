@@ -46,7 +46,7 @@ function listGrammars() {
   const previous = picker.value;
   picker.length = 1;
   for (const card of grammarCards) {
-    const id = card.getAttribute('href').split('/').pop();
+    const id = (card.dataset.href || card.getAttribute('href')).split('/').pop();
     const masked = card.hasAttribute('data-private-text') && !document.documentElement.classList.contains('revealed');
     const option = new Option(masked ? 'Sensitive collection' : card.querySelector('.prompt').textContent,
       id, false, previous === id);
@@ -268,6 +268,7 @@ async function filterCollections() {
   if (!readCollections(params)) {
     status.textContent = 'Choose an end date on or after the start date.';
     collections.replaceChildren();
+    paintSelection();
     return;
   }
   if (!params.has('scope')) params.set('scope', 'all');
@@ -284,6 +285,8 @@ async function filterCollections() {
     if (current !== collectionVersion) return;
     collections.replaceChildren();
     status.textContent = 'Could not load collections.';
+  } finally {
+    if (current === collectionVersion) paintSelection();
   }
 }
 es.addEventListener('task_completed', refreshGrammars);

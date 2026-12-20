@@ -163,6 +163,16 @@ Open an image from either grid to inspect its prompt and render settings or jump
 
 **Regenerate** uses a random seed. **Reproduce** reuses the saved seed when the original Turbo prompt, model, size and seed are available. Both queue one image in a new collection, leaving the original untouched. If an older image lacks a saved prompt, Gallery shows the collection's numbered prompt when available and disables Reproduce.
 
+### Select and update multiple results
+
+Choose **Select** in Gallery. Click or tap tiles to toggle them, or Shift+click a second tile to add a range in the current order. **Select loaded** includes only the currently loaded results, not later pages or new arrivals. Use **Load more** to extend the grid. Changing filters, sort or tabs ends selection.
+
+- **Images**: add or remove favorites, or mark images sensitive or safe. Change a sensitive collection's label first if it controls the image.
+- **Collections**: mark active collections sensitive or safe. Archives stay read-only. Marking a collection safe preserves individual image labels.
+- **Keyboard**: Enter or Space toggles a focused tile. Cmd+A / Ctrl+A selects loaded results when focus is on a tile or the selection bar. Escape cancels selection.
+
+Actions apply immediately. If only some updates succeed, the remaining eligible items stay selected for retry. A replaced image must be selected again. Bulk actions never delete files or submit generation jobs.
+
 ### Visual privacy
 
 Use **Mark sensitive** in image details or inside a collection. **Mark collection sensitive** covers every current and future image in that run. **Mark collection safe** removes only the collection label; previously marked individual images stay sensitive. Labels are shared across browsers and stored as small `.sensitive` files alongside the results. Archived copies keep the labels they had when saved.

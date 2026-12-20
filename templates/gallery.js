@@ -88,7 +88,7 @@ let cursor = null;
 let revision = 0;
 let selection = 0;
 document.addEventListener('labels-changed', event => {
-  if (viewer.open && viewer.dataset.run === event.detail) viewer.close();
+  if (viewer.open && [].concat(event.detail).includes(viewer.dataset.run)) viewer.close();
 });
 const favorite = document.querySelector('#favorite');
 const markImage = document.querySelector('#mark-image');
@@ -248,6 +248,7 @@ function syncGrid(items) {
       tile.onclick = () => inspectImage(item, image.src);
     }
     const image = tile.firstElementChild;
+    tile.dataset.version = item.version;
     tile.dataset.favorite = String(item.favorite);
     tile.dataset.sensitive = String(item.sensitive);
     tile.setAttribute('aria-label', (item.favorite ? 'Favorite: ' : '') + image.alt);
@@ -269,6 +270,7 @@ async function loadImages(append = false) {
     imageStatus.textContent = 'Choose an end date on or after the start date.';
     more.hidden = true;
     syncGrid([]);
+    paintSelection();
     return;
   }
   const filtered = params.size > 0;
@@ -276,7 +278,8 @@ async function loadImages(append = false) {
   imageStatus.textContent = 'Loading…';
   try {
     // On reconnect, refill through the oldest loaded item, including new arrivals.
-    const oldest = loaded.length > 40 ? keyFor(loaded.at(-1)) : null;
+    const keepPage = loaded.length > 40 || (loaded.length === 40 && grid.querySelector('[aria-pressed=true]'));
+    const oldest = keepPage ? keyFor(loaded.at(-1)) : null;
     const items = append ? [...loaded] : [];
     let next = append ? cursor : null;
     do {
@@ -301,6 +304,7 @@ async function loadImages(append = false) {
     } while (next);
     loaded = [...new Map(items.map(item => [keyFor(item), item])).values()];
     syncGrid(loaded);
+    paintSelection();
     cursor = next;
     more.hidden = !cursor;
     more.textContent = 'Load more';
@@ -322,6 +326,7 @@ views.onclick = event => {
   const images = event.target === views.firstElementChild;
   document.querySelector('#collection-list').hidden = images;
   document.querySelector('#image-list').hidden = !images;
+  paintSelection();
   if (images) loadImages();
   else filterCollections();
 };

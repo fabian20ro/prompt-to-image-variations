@@ -595,3 +595,7 @@ TDD for image and collection labels, Create and copy inheritance, persistent bro
 ### [2026-12-20] Extended Gallery filters PR2
 
 TDD via Images/Collections HTTP and isolated Chrome desktop/mobile. Verified cursor direction, mixed collection sensitivity, dates, source, inferred render sizes, both archive types, grammar import after refresh, and first-image events from a synthetic queue. Full suite: 1287 passed, 2 warnings, including 56 browser tests. Ruff passed. No models or production queue used.
+
+### [2026-12-20] Gallery selection and bulk actions PR3
+
+TDD via public bulk endpoints and isolated desktop/mobile Chrome. Covered image versions, partial failures and retries, read-only archives, collection inheritance, keyboard and range selection, filter changes and page-boundary arrivals. Full suite: 1298 passed, 2 warnings including 65 browser tests. Ruff passed. No live queue or model loads.
