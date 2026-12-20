@@ -6,7 +6,9 @@ from tracery_runner import parse_grammar, run_tracery, TraceryError
 import logging
 import mimetypes
 import re
-from heapq import nlargest
+from heapq import nlargest, nsmallest
+from datetime import date, datetime
+from gallery_filters import favorite_marker as _favorite, is_favorite, render_kind, run_source
 from pathlib import Path
 from typing import AsyncGenerator, Literal
 from urllib.parse import quote
@@ -41,7 +43,7 @@ from config import paths
 from render_info import render_info
 from privacy import collection_sensitive, mark, sensitive
 from grammar_history import append_grammar_revision, load_grammar_history
-from gallery_index import active_collections, collection_cards, generate_master_index, _extract_run_info
+from gallery_index import active_collections, archive_collections, collection_cards, generate_master_index, _extract_run_info
 from metadata_manager import MetadataManager
 from utils import backup_run, is_backup_run
 from services.gallery_service import GalleryService, GalleryNotFoundError, MetadataNotFoundError
@@ -80,8 +82,41 @@ async def get_index():
 
 
 @router.get("/api/collections", response_class=HTMLResponse)
-def collections():
-    return collection_cards(active_collections(paths.prompts_dir))
+def collections(q: str = "", favorites: bool = False, has_sensitive: bool = False,
+                visibility: Literal["safe", "sensitive"] | None = None,
+                source: Literal["direct", "grammar", "variations"] | None = None,
+                contents: Literal["empty", "images"] | None = None,
+                scope: Literal["all", "active", "archived"] = "active",
+                start: date | None = None, end: date | None = None,
+                sort: Literal["newest", "oldest"] = "newest"):
+    if start and end and start > end:
+        raise HTTPException(422, "Start date must not follow end date")
+    search = q.strip().casefold()
+
+    def matches(run):
+        day = run["timestamp"][:8]
+        if (start and day < start.strftime("%Y%m%d")) or (end and day > end.strftime("%Y%m%d")):
+            return False
+        if source and run["source"] != source:
+            return False
+        if visibility and run["private_text"] != (visibility == "sensitive"):
+            return False
+        if contents and bool(run["image_count"]) != (contents == "images"):
+            return False
+        if search not in run["user_prompt"].casefold():
+            return False
+        if favorites and not any(map(is_favorite, run["images"])):
+            return False
+        return not has_sensitive or any(map(sensitive, run["images"]))
+
+    candidates = active_collections(paths.prompts_dir) if scope != "archived" else []
+    if scope != "active":
+        legacy, flat = archive_collections(paths.generated_dir / "saved")
+        candidates.extend(legacy)
+        candidates.extend(flat)
+    runs = [run for run in candidates if matches(run)]
+    runs.sort(key=lambda run: run["timestamp"], reverse=sort == "newest")
+    return collection_cards(runs)
 
 
 @router.get("/api/recent-images")
@@ -93,8 +128,15 @@ def recent_images():
 @router.get("/api/images")
 def gallery_images(limit: int = Query(40, ge=1, le=100), cursor: str | None = None,
                    favorites: bool = False, q: str = "", collection: str = "",
+                   visibility: Literal["safe", "sensitive"] | None = None,
+                   source: Literal["direct", "grammar", "variations"] | None = None,
+                   render: Literal["original", "enhanced"] | None = None,
+                   start: date | None = None, end: date | None = None,
+                   sort: Literal["newest", "oldest"] = "newest",
                    orientation: Literal["portrait", "landscape", "square"] | None = None):
     """Use a stable tie breaker so new renders do not shift page boundaries."""
+    if start and end and start > end:
+        raise HTTPException(422, "Start date must not follow end date")
     before = None
     if cursor is not None:
         try:
@@ -110,29 +152,39 @@ def gallery_images(limit: int = Query(40, ge=1, le=100), cursor: str | None = No
         for run in paths.prompts_dir.glob("*"):
             if not re.match(r"^\d{8}_\d{6}_", run.name) or run.is_symlink() or is_backup_run(run):
                 continue
+            matches_source = not source or run_source(run) == source
             for image in run.glob("*_*_*.png"):
                 if image.is_symlink() or not re.fullmatch(r".+_\d+_\d+\.png", image.name):
                     continue
                 runs.add(run.name)
-                if collection and collection != run.name:
+                if not matches_source or (collection and collection != run.name):
                     break
                 try:
                     key = image.stat().st_mtime_ns, run.name, image.name
-                    if before is not None and key >= before:
+                    if before is not None and (key >= before if sort == "newest" else key <= before):
+                        continue
+                    if visibility and sensitive(image) != (visibility == "sensitive"):
                         continue
                     if favorites and not _favorite(image, key[0]).is_file():
                         continue
-                    if search or orientation:
+                    if start or end:
+                        day = datetime.fromtimestamp(key[0] // 1_000_000_000).date()
+                        if (start and day < start) or (end and day > end):
+                            continue
+                    if search or orientation or render:
                         detail = render_info(image)
                         if search not in detail["prompt"].casefold():
                             continue
                         if orientation and _orientation(detail) != orientation:
                             continue
+                        if render and render_kind(image, detail) != render:
+                            continue
                     yield key
                 except FileNotFoundError:
                     continue  # Archived while scanning.
 
-    page = nlargest(limit + 1, candidates())
+    select_page = nlargest if sort == "newest" else nsmallest
+    page = select_page(limit + 1, candidates())
     return {
         "collections": sorted(runs, reverse=True),
         "items": [{"run_id": run, "filename": name, "version": str(stamp),
@@ -150,10 +202,6 @@ def _orientation(detail: dict) -> str | None:
     if width == height:
         return "square"
     return "portrait" if width < height else "landscape"
-
-
-def _favorite(image: Path, version: int) -> Path:
-    return image.with_suffix(f".{version}.favorite")
 
 
 def _gallery_image(run_id: str, filename: str) -> Path:

@@ -591,3 +591,7 @@ TDD via public API and Chrome desktop/mobile. Verified persisted favorite state 
 ### [2026-12-19] Visual privacy PR1
 
 TDD for image and collection labels, Create and copy inheritance, persistent browser reveal, masked drafts, cross-tab updates and archives. Worker tests caught the pre-render marker blocking creation; Chrome caught broken legacy archive image paths and stale labels in another tab. Full isolated suite: 1277 passed, 2 warnings, including 51 Chrome tests. Ruff passed. No live queue or model loads.
+
+### [2026-12-20] Extended Gallery filters PR2
+
+TDD via Images/Collections HTTP and isolated Chrome desktop/mobile. Verified cursor direction, mixed collection sensitivity, dates, source, inferred render sizes, both archive types, grammar import after refresh, and first-image events from a synthetic queue. Full suite: 1287 passed, 2 warnings, including 56 browser tests. Ruff passed. No models or production queue used.

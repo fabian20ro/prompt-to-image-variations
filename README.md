@@ -150,7 +150,12 @@ Open `http://localhost:8000`. **Create** starts in Direct mode:
 
 Create shows the 40 newest images. **Gallery → Images** shows the newest images first, with **Load more** for older results. **Collections** lists runs and archives. Both views share the queue.
 
-In **Gallery → Images**, search for a word or phrase in the saved prompt, ignoring case. Combine **Favorites**, collection and orientation filters, or choose **Reset filters** to see everything again. Orientation uses saved dimensions; images with unknown dimensions appear only under **Any orientation**.
+Both Gallery tabs have independent filters. Search prompts in **Images** or titles in **Collections**, ignoring case. Choose **Safe only** or **Sensitive only**, then sort newest or oldest first. Filtering never reveals masked content. **Reset filters** resets only the current tab and does not change Show/Hide.
+
+Open **More filters** for source (Direct, Variations or Grammar) and inclusive dates in the server's local time. Images use file modification time; collections use their timestamp. Unknown sources, including some older archives, appear under **All sources**.
+
+- **Images**: combine Favorites, collection, orientation and render type. Orientation uses saved dimensions. Original matches the saved size; Enhanced is inferred from one or more exact 2× increases on both axes. Files with missing or inconsistent dimensions appear under **All renders**.
+- **Collections**: choose active runs, archives or both, and filter by empty/with images, favorites and sensitive images. **Sensitive only** includes mixed collections and marked empty runs. **Has sensitive images** requires at least one actual sensitive image. Filtering this list does not limit grammar imports in Create.
 
 Open an image from either grid to inspect its prompt and render settings or jump to its collection. Toggle **Favorite** to add or remove a star. Favorites are shared across browsers and survive restarts. A small `.favorite` file beside the image tracks that version without modifying the PNG.
 

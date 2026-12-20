@@ -108,6 +108,123 @@ def test_sensitive_creation_does_not_preview_prompt(studio, route, body):
     assert queue.get_state().pending[0].params["sensitive"]
 
 
+def test_gallery_visibility_filters_before_oldest_first_cursor(studio):
+    import os
+    client, _, paths = studio
+    for i in range(3):
+        run = paths.prompts_dir / f"20261219_11111{i}_test"
+        run.mkdir()
+        image = run / "image_0_0.png"
+        image.touch()
+        os.utime(image, (101, 101))
+        if i == 0:
+            client.put(f"/api/images/{run.name}/{image.name}/sensitive", json=True)
+        if i == 2:
+            client.put(f"/api/gallery/{run.name}/sensitive", json=True)
+    filters = dict(visibility="sensitive", sort="oldest", limit=1)
+    first = client.get("/api/images", params=filters).json()
+    assert first["items"][0]["run_id"] == "20261219_111110_test"
+    second = client.get("/api/images", params=filters | {"cursor": first["next_cursor"]}).json()
+    assert second["items"][0]["run_id"] == "20261219_111112_test"
+    assert second["next_cursor"] is None
+    safe = client.get("/api/images?visibility=safe").json()
+    assert [i["run_id"] for i in safe["items"]] == ["20261219_111111_test"]
+
+
+def test_gallery_source_and_inclusive_local_dates(studio):
+    import os
+    from datetime import datetime
+    client, _, paths = studio
+    for i, meta in enumerate([{"source": "direct"}, {"source": "from_grammar_text"},
+                              {"prompt_model": "local"}, {"source": "from_grammar"}]):
+        run = paths.prompts_dir / f"2026121{i}_111111_test"
+        run.mkdir()
+        (run / "image.metaprompt.json").write_text(json.dumps(meta))
+        image = run / "image_0_0.png"
+        image.touch()
+        stamp = datetime(2026, 12, 10+i, 23, 59, 59).timestamp()
+        os.utime(image, (stamp, stamp))
+    for source, day in [("direct", 10), ("grammar", 11), ("variations", 12)]:
+        result = client.get("/api/images", params=dict(source=source, start="2026-12-10", end="2026-12-12"))
+        assert [i["run_id"] for i in result.json()["items"]] == [f"202612{day}_111111_test"]
+    assert client.get("/api/images?start=2026-12-13&end=2026-12-10").status_code == 422
+
+
+def test_gallery_enhancement_is_per_image_not_a_run_setting(studio):
+    from PIL import Image
+    client, _, paths = studio
+    run = paths.prompts_dir / "20261219_111111_batch"
+    run.mkdir()
+    (run / "image.metaprompt.json").write_text('{"image_generation":{"enhance":true}}')
+    for i, size in enumerate([(16, 8), (32, 16), (64, 32), (33, 17), (32, 16)]):
+        image = run / f"image_{i}_0.png"
+        Image.new("RGB", size).save(image)
+        if i != 4:
+            image.with_suffix(".generation.json").write_text('{"width":16,"height":8}')
+    (run / "image_5_0.png").touch()
+    for kind, expected in [("original", [0]), ("enhanced", [1, 2])]:
+        page = client.get("/api/images", params={"render": kind}).json()
+        assert sorted(i["filename"] for i in page["items"]) == [f"image_{i}_0.png" for i in expected]
+
+
+def test_collection_filters_include_mixed_runs_and_exclude_empty_sensitive_runs(studio):
+    client, _, paths = studio
+    for i, title in enumerate(["Blue coast", "Blue hills", "Secret draft", "Green valley"]):
+        run = paths.prompts_dir / f"2026121{i}_111111_test"
+        run.mkdir()
+        (run / "image_gallery.html").touch()
+        (run / "image.metaprompt.json").write_text(json.dumps({
+            "display_title": title, "source": "direct" if i != 3 else "from_grammar_text",
+        }))
+        if i == 2:
+            client.put(f"/api/gallery/{run.name}/sensitive", json=True)
+            continue
+        (run / "image_0_0.png").touch()
+        if i == 1:
+            (run / "image_0_1.png").touch()
+            url = f"/api/images/{run.name}/image_0_1.png"
+            client.put(url + "/sensitive", json=True)
+            client.put(url + "/favorite", json=True)
+
+    def titles(**params):
+        import re
+        html = client.get("/api/collections", params=params).text
+        return re.findall(r'class="prompt" title="([^"]+)"', html)
+
+    assert titles(visibility="safe") == ["Green valley", "Blue coast"]
+    assert titles(visibility="sensitive") == ["Secret draft", "Blue hills"]
+    assert titles(has_sensitive=True) == ["Blue hills"]
+    assert titles(favorites=True) == ["Blue hills"]
+    assert titles(contents="empty") == ["Secret draft"]
+    assert titles(contents="images", source="direct", sort="oldest") == ["Blue coast", "Blue hills"]
+    assert titles(q=" BLUE ", start="2026-12-11", end="2026-12-12") == ["Blue hills"]
+    assert titles(source="grammar") == ["Green valley"]
+
+
+def test_collection_filters_cover_both_archive_formats(studio):
+    from PIL import Image
+    from utils import backup_run
+    client, _, paths = studio
+    saved = paths.generated_dir / "saved"
+    legacy = saved / "20261210_121212_old"
+    legacy.mkdir(parents=True)
+    (legacy / "image.metaprompt.json").write_text('{"user_prompt":"Legacy album"}')
+    (legacy / "image_gallery.html").touch()
+    run = paths.prompts_dir / "20261211_121212_active"
+    run.mkdir()
+    (run / "image_gallery.html").touch()
+    (run / "image.metaprompt.json").write_text('{"user_prompt":"Red bird","source":"direct","prefix":"image"}')
+    Image.new("RGB", (16, 16)).save(run / "image_0_0.png")
+    client.put(f"/api/gallery/{run.name}/sensitive", json=True)
+    backup_run(run, saved)
+    archives = client.get("/api/collections?scope=archived").text
+    assert "Legacy album" in archives and "Red bird" in archives and "/gallery/" not in archives
+    filtered = client.get("/api/collections?scope=archived&source=direct&visibility=sensitive").text
+    assert "Red bird" in filtered and "Legacy album" not in filtered
+    assert "Legacy album" not in client.get("/api/collections?scope=active").text
+    assert client.get("/api/collections?scope=all").text.count('class="prompt"') == 3
+
+
 def test_direct_job_preserves_literal_prompt_and_validates_settings(studio):
     client, queue, _ = studio
     data = {"prompt": " #sky#\n[blue] ", "images_per_prompt": 4, "seed": 0}

@@ -235,6 +235,8 @@ def _copy_with_exif(
     png_info.add_text("model", metadata.get("model", ""))
     png_info.add_text("created_at", metadata.get("created_at", ""))
     png_info.add_text("backup_reason", reason)
+    from gallery_filters import source_name
+    png_info.add_text("source", source_name(metadata))
 
     # Include image generation settings if available
     img_settings = metadata.get("image_generation", {})
