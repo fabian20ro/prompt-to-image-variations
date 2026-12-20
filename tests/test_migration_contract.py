@@ -497,6 +497,13 @@ def test_direct_worker_and_imported_grammar_render_sequential_seeds(direct, monk
 
     paths = SimpleNamespace(generated_dir=tmp_path, prompts_dir=tmp_path / "prompts")
     monkeypatch.setattr(worker, "paths", paths)
+    from server import app, routes  # noqa: F401 - initialize the app before its router
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(routes, "paths", paths)
+    site = FastAPI()
+    site.include_router(routes.router)
+    client = TestClient(site)
     monkeypatch.setattr("pipeline.paths", paths)
     monkeypatch.setattr(settings, "image_generation", replace(settings.image_generation, model_path=turbo_checkpoint))
     monkeypatch.setattr("requests.get", Mock(side_effect=AssertionError("Unexpected LM Studio request")))
@@ -520,11 +527,12 @@ def test_direct_worker_and_imported_grammar_render_sequential_seeds(direct, monk
     prompt = '  Literal #sky#\n[OPEN] <sign>  '
     try:
         if direct:
-            worker.TASK_HANDLERS["generate_direct"]({"prompt": prompt, "images_per_prompt": 2, "seed": 0})
+            worker.TASK_HANDLERS["generate_direct"]({"prompt": prompt, "images_per_prompt": 2, "seed": 0,
+                                                     "sensitive": True})
         else:
             prompt = "A red kite."
             worker.TASK_HANDLERS["generate_from_grammar"]({
-                "grammar": json.dumps({"origin": [prompt]}), "count": 1,
+                "grammar": json.dumps({"origin": [prompt]}), "count": 1, "sensitive": True,
                 "generate_images": True, "images_per_prompt": 2, "seed": 0,
             })
     finally:
@@ -533,6 +541,7 @@ def test_direct_worker_and_imported_grammar_render_sequential_seeds(direct, monk
     assert rendered == [(prompt, 0), (prompt, 1)]
     assert [e["path"] for e in events if e["type"] == "image_ready"] == ["image_0_0.png", "image_0_1.png"]
     run = paths.prompts_dir / events[-1]["data"]["run_id"]
+    assert client.get(f"/api/images/{run.name}/image_0_0.png").json()["collection_sensitive"]
     assert (run / "image_0.txt").read_text() == prompt
     assert (run / "image_grammar.json").exists() is not direct
     meta = json.loads((run / "image.metaprompt.json").read_text())
@@ -553,6 +562,7 @@ def test_direct_worker_and_imported_grammar_render_sequential_seeds(direct, monk
         assert original.read_bytes() == b"untouched original"
         assert result["success"] and result["data"]["run_id"] != run.name
         new_run = paths.prompts_dir / result["data"]["run_id"]
+        assert client.get(f"/api/images/{new_run.name}/image_0_0.png").json()["sensitive"]
         assert (new_run / "image_0.txt").read_text() == prompt
         assert (new_run / "image_0_0.png").exists()
         assert rendered[-1][0] == prompt

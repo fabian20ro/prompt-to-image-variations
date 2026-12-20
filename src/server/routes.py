@@ -9,6 +9,7 @@ import re
 from heapq import nlargest
 from pathlib import Path
 from typing import AsyncGenerator, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, FileResponse
@@ -38,6 +39,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import paths
 from render_info import render_info
+from privacy import collection_sensitive, mark, sensitive
 from grammar_history import append_grammar_revision, load_grammar_history
 from gallery_index import active_collections, collection_cards, generate_master_index, _extract_run_info
 from metadata_manager import MetadataManager
@@ -134,6 +136,7 @@ def gallery_images(limit: int = Query(40, ge=1, le=100), cursor: str | None = No
     return {
         "collections": sorted(runs, reverse=True),
         "items": [{"run_id": run, "filename": name, "version": str(stamp),
+                   "sensitive": sensitive(paths.prompts_dir / run / name),
                    "favorite": _favorite(paths.prompts_dir / run / name, stamp).is_file()}
                   for stamp, run, name in page[:limit]],
         "next_cursor": ":".join(map(str, page[limit - 1])) if len(page) > limit else None,
@@ -167,7 +170,29 @@ def _gallery_image(run_id: str, filename: str) -> Path:
 @router.get("/api/images/{run_id}/{filename}")
 def image_details(run_id: str, filename: str):
     image = _gallery_image(run_id, filename)
-    return render_info(image) | {"favorite": _favorite(image, image.stat().st_mtime_ns).is_file()}
+    return render_info(image) | {
+        "favorite": _favorite(image, image.stat().st_mtime_ns).is_file(),
+        "sensitive": sensitive(image), "collection_sensitive": collection_sensitive(image.parent),
+    }
+
+
+@router.put("/api/images/{run_id}/{filename}/sensitive")
+def set_image_sensitive(run_id: str, filename: str, enabled: bool = Body(..., strict=True)):
+    image = _gallery_image(run_id, filename)
+    if collection_sensitive(image.parent):
+        raise HTTPException(409, "Sensitivity is controlled by the collection")
+    mark(image, enabled)
+    return {"sensitive": sensitive(image)}
+
+
+@router.put("/api/gallery/{run_id}/sensitive")
+def set_collection_sensitive(run_id: str, enabled: bool = Body(..., strict=True)):
+    run = paths.prompts_dir / run_id
+    if (not re.match(r"^\d{8}_\d{6}_", run_id) or run.is_symlink()
+            or not run.is_dir() or is_backup_run(run)):
+        raise HTTPException(404, "Collection not found")
+    mark(run, enabled)
+    return {"sensitive": collection_sensitive(run)}
 
 
 @router.put("/api/images/{run_id}/{filename}/favorite")
@@ -397,7 +422,9 @@ async def get_archive_gallery(run_id: str):
     # Regenerate gallery - archives are read-only (interactive=False)
     try:
         gallery_path = generate_gallery_for_directory(run_dir, interactive=False)
-        return HTMLResponse(content=gallery_path.read_text())
+        # The read-only file uses relative PNG links; keep the run in the URL.
+        return HTMLResponse(content=gallery_path.read_text().replace(
+            "<head>", '<head><base href="./' + quote(run_id, safe="") + '/">', 1))
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
 

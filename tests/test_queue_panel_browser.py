@@ -48,7 +48,6 @@ def queue_site(tmp_path, monkeypatch):
     monkeypatch.setattr(routes, "get_worker", server_app.get_worker)
     monkeypatch.setattr(server_app, "worker", None)
     (tmp_path / "prompts").mkdir()
-    index = generate_master_index(tmp_path, interactive=True).read_text()
     gallery = create_gallery(
         tmp_path, "test", ["A test prompt"], 1,
         interactive=True, run_id="test-run",
@@ -95,7 +94,7 @@ def queue_site(tmp_path, monkeypatch):
 
     @app.get("/index", response_class=HTMLResponse)
     async def index_page():
-        return index
+        return generate_master_index(tmp_path, interactive=True).read_text()
 
     @app.get("/gallery/test-run", response_class=HTMLResponse)
     async def gallery_page():
@@ -179,7 +178,7 @@ def queue_site(tmp_path, monkeypatch):
 def browser_page(request):
     with sync_playwright() as p:
         browser = p.chromium.launch(channel=os.environ.get("PLAYWRIGHT_CHANNEL") or None)
-        page = browser.new_page(**getattr(request, "param", {}))
+        page = browser.new_context(**getattr(request, "param", {})).new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         yield page
@@ -560,7 +559,7 @@ def test_studio_direct_form_and_live_grid(queue_site, browser_page, tmp_path):
     task, = queue.get_state().pending
     assert task.type == "generate_direct"
     assert task.params == {"prompt": "Rain\n#one#", "width": 1024, "height": 1024,
-                           "images_per_prompt": 4, "seed": None}
+                           "images_per_prompt": 4, "seed": None, "sensitive": False}
     run = tmp_path / "prompts" / "20261219_111111_live"
     run.mkdir()
     (run / "image.metaprompt.json").write_text('{"prefix":"image"}')
@@ -780,6 +779,173 @@ def test_gallery_search_and_reset(queue_site, image_collection, browser_page):
     assert not queue.get_state().pending
 
 
+@pytest.mark.parametrize("browser_page", [{}, {"viewport": {"width": 375, "height": 812}}], indirect=True)
+def test_privacy_image_and_persistent_reveal(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index#gallery")
+    tile = page.locator("#image-grid img")
+    tile.click()
+    dialog = page.get_by_role("dialog")
+    mark = dialog.get_by_role("button", name="Mark sensitive", exact=True)
+    expect(mark).to_be_visible(timeout=1200)
+    mark.click()
+    expect(dialog.locator("img")).to_have_css("filter", re.compile("blur"))
+    expect(dialog.locator("#render-prompt")).to_be_hidden()
+    dialog.get_by_role("button", name="Show sensitive").click()
+    expect(dialog.locator("#render-prompt")).to_be_visible()
+    page.reload()
+    expect(tile).to_have_css("filter", "none")
+    page.get_by_role("button", name="Hide sensitive").click()
+    expect(tile).to_have_css("filter", re.compile("blur"))
+    page.get_by_role("link", name="Create", exact=True).click()
+    expect(page.locator("#recent img")).to_have_css("filter", re.compile("blur"))
+    page.reload()
+    expect(page.locator("#recent img")).to_have_css("filter", re.compile("blur"))
+    page.locator("#recent img").click()
+    dialog.get_by_role("button", name="Mark safe").click()
+    expect(dialog.locator("#render-prompt")).to_be_visible()
+    assert not queue.get_state().pending
+
+
+def test_privacy_collection_and_import(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    (image_collection / "image_0.txt").write_text("Private caption")
+    (image_collection / "image_grammar.json").write_text('{"origin":["Secret"]}')
+    page.goto(url + "/index#gallery")
+    page.get_by_role("button", name="Collections").click()
+    card = page.locator("#collections .card")
+    expect(card).to_be_visible()
+    mark = card.get_by_role("button", name="Mark collection sensitive")
+    expect(mark).to_be_visible(timeout=1200)
+    mark.click()
+    expect(card.locator("img")).to_have_css("filter", re.compile("blur"))
+    expect(card.locator(".prompt")).to_be_hidden()
+    expect(page.locator("#import")).not_to_contain_text("Blue hour")
+    page.get_by_role("button", name="Show sensitive").click()
+    expect(page.locator("#import")).to_contain_text("Blue hour")
+    page.get_by_role("button", name="Hide sensitive").click()
+    card.locator("img").click()
+    expect(page.locator(".original-prompt")).to_be_hidden()
+    expect(page.locator("#grammar-editor")).to_be_hidden()
+    expect(page.locator(".card .prompt")).to_be_hidden()
+    expect(page.locator(".card img")).to_have_css("filter", re.compile("blur"))
+    page.get_by_role("button", name="Show sensitive").click()
+    expect(page.locator(".original-prompt")).to_be_visible()
+    expect(page.locator(".card img")).to_have_css("filter", "none")
+    page.get_by_role("button", name="Mark collection safe").click()
+    page.get_by_role("button", name="Hide sensitive").click()
+    expect(page.locator(".card .prompt")).to_be_visible()
+    expect(page.locator(".card img")).to_have_css("filter", "none")
+    assert not queue.get_state().pending
+
+
+def test_privacy_individual_inside_collection(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    (image_collection / "image_0.txt").write_text("Private caption")
+    (image_collection / "image_1.txt").write_text("Normal")
+    (image_collection / "image_1_0.png").touch()
+    page.goto(url + "/gallery/" + image_collection.name)
+    first, second = page.locator(".card").all()[:2]
+    control = first.get_by_role("button", name="Mark sensitive")
+    expect(control).to_be_visible(timeout=1200)
+    control.click()
+    expect(first.locator("img")).to_have_css("filter", re.compile("blur"))
+    expect(first.locator(".prompt")).to_be_hidden()
+    expect(second.locator("img")).to_have_css("filter", "none")
+    expect(second.locator(".prompt")).to_be_visible()
+    expect(page.locator(".original-prompt")).to_be_hidden()
+    page.reload()
+    expect(first.locator("img")).to_have_css("filter", re.compile("blur"))
+    first.get_by_role("button", name="Mark safe").click()
+    expect(first.locator(".prompt")).to_be_visible()
+
+
+def test_privacy_archive_retains_label(queue_site, image_collection, browser_page):
+    url, _ = queue_site
+    page = browser_page
+    album = url + "/api/gallery/" + image_collection.name
+    assert page.request.put(album + "/sensitive", data="true", headers={"Content-Type": "application/json"}).ok
+    assert page.request.post(album + "/archive").ok
+    assert page.request.put(album + "/sensitive", data="false", headers={"Content-Type": "application/json"}).ok
+    page.goto(url + "/index#gallery")
+    page.get_by_role("button", name="Collections").click()
+    archive = page.locator(".flat-archive")
+    expect(archive.locator("img")).to_have_css("filter", re.compile("blur"), timeout=1500)
+    expect(archive.locator(".prompt")).to_be_hidden()
+    page.get_by_role("button", name="Show sensitive").click()
+    expect(archive.locator(".prompt")).to_be_visible()
+    expect(archive.locator("img")).to_have_css("filter", "none")
+
+
+def test_privacy_create_and_rerender(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index")
+    toggle = page.get_by_role("checkbox", name="Mark generated content as sensitive")
+    expect(toggle).to_be_visible(timeout=1200)
+    toggle.check()
+    page.locator("#prompt").fill("Private text")
+    page.get_by_role("button", name="Generate 1 image", exact=True).click()
+    expect(page.locator("#queue-text")).to_contain_text("1 waiting")
+    assert queue.get_state().pending[0].params["sensitive"]
+    page.locator("#recent img").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("button", name="Mark sensitive", exact=True).click()
+    expect(dialog.locator("#render-prompt")).to_be_hidden()
+    dialog.get_by_role("button", name="Reproduce").click()
+    expect(page.locator("#queue-text")).to_contain_text("2 waiting")
+    assert queue.get_state().pending[-1].params["sensitive"]
+    page.reload()
+    expect(page.locator("#prompt")).to_be_hidden()
+    page.locator("#recent img").click()
+    dialog.get_by_role("button", name="Show sensitive").click()
+    dialog.get_by_role("button", name="Reuse prompt").click()
+    dialog.get_by_role("button", name="Replace draft").click()
+    expect(toggle).to_be_checked()
+    expect(page.locator("#prompt")).to_have_value("#Blue <hour>")
+    page.get_by_role("button", name="Hide sensitive").click()
+    expect(page.locator("#prompt")).to_be_hidden()
+    page.get_by_role("button", name="Show sensitive").click()
+    expect(page.locator("#prompt")).to_have_value("#Blue <hour>")
+
+
+def test_privacy_updates_open_tabs_without_discarding_drafts(queue_site, image_collection, browser_page):
+    url, _ = queue_site
+    page = browser_page
+    page.goto(url + "/index")
+    page.locator("#prompt").fill("Unsaved work")
+    other = page.context.new_page()
+    other.goto(url + "/index#gallery")
+    other.locator("#image-grid img").click()
+    other.get_by_role("button", name="Mark sensitive", exact=True).click()
+    expect(page.locator("#recent img")).to_have_css("filter", re.compile("blur"), timeout=1800)
+    expect(page.locator("#prompt")).to_have_value("Unsaved work")
+    page.get_by_role("button", name="Show sensitive").click()
+    expect(other.locator("#render-prompt")).to_be_visible()
+    page.get_by_role("button", name="Hide sensitive").click()
+    expect(other.locator("#render-prompt")).to_be_hidden()
+
+
+def test_privacy_legacy_archive_reveals_working_preview(queue_site, image_collection, browser_page):
+    import shutil
+    url, _ = queue_site
+    page = browser_page
+    (image_collection / "image_0.txt").write_text("Private caption")
+    album = url + "/api/gallery/" + image_collection.name
+    assert page.request.put(album + "/sensitive", data="true", headers={"Content-Type": "application/json"}).ok
+    shutil.copytree(image_collection, image_collection.parent.parent / "saved" / "old")
+    page.goto(url + "/archive/old")
+    image = page.locator(".card img")
+    expect(image).to_have_css("filter", re.compile("blur"))
+    expect(page.locator(".original-prompt")).to_be_hidden()
+    page.get_by_role("button", name="Show sensitive").click()
+    expect(image).to_have_css("filter", "none")
+    expect(image).to_have_js_property("naturalWidth", 16, timeout=1200)
+
+
 @pytest.mark.parametrize("target", ["Reuse prompt", "Create variations"])
 def test_gallery_reuse_is_an_editable_draft(queue_site, image_collection, browser_page, target):
     url, queue = queue_site
@@ -802,7 +968,7 @@ def test_gallery_reuse_is_an_editable_draft(queue_site, image_collection, browse
         expect(page.locator("#queue-text")).to_contain_text("1 waiting")
         job, = queue.get_state().pending
         assert job.params == {"prompt": "#Blue <hour>", "width": 768, "height": 512,
-                              "seed": None, "images_per_prompt": 1}
+                              "seed": None, "images_per_prompt": 1, "sensitive": False}
     else:
         expect(page.get_by_role("button", name="Create 50 prompts")).to_be_visible()
 
@@ -819,7 +985,7 @@ def test_gallery_rerender_queues_direct_without_mutating_source(queue_site, imag
     task, = queue.get_state().pending
     assert task.type == "generate_direct"
     assert task.params == {"prompt": "#Blue <hour>", "width": 768, "height": 512,
-                           "seed": seed, "images_per_prompt": 1}
+                           "seed": seed, "images_per_prompt": 1, "sensitive": False}
     assert original == {p.name: p.read_bytes() for p in image_collection.iterdir()}
 
 

@@ -1,0 +1,72 @@
+<style>
+  [data-reveal], [data-mark] { font:inherit; font-size:14px; cursor:pointer; padding:9px 13px; min-height:44px; background:#192225; color:#edf2f2; border:1px solid #536466; border-radius:10px; }
+  [data-reveal]:hover, [data-mark]:hover { border-color:#84dcb8; }
+  .revealed [data-reveal] { color:#ffda90; border-color:#c19956; }
+  html:not(.revealed) [data-sensitive=true] img { filter:blur(32px); clip-path:inset(0); }
+  html:not(.revealed) [data-sensitive=true] :is(#render-prompt,.prompt),
+  html:not(.revealed) #viewer[data-sensitive=true] [data-target] { display:none !important; }
+  #viewer:not([data-sensitive=true]) [data-reveal] { display:none; }
+  html:not(.revealed) .card[data-private-text] .prompt,
+  html:not(.revealed) body[data-private-text] :is(.original-prompt,.grammar-section,.grammar-section-interactive,.header-links),
+  html:not(.revealed) [data-sensitive=true] .copy-caption { display:none !important; }
+  html:not(.revealed) [data-private-text] > .info::before { content:"Sensitive collection"; }
+  html:not(.revealed) [data-sensitive=true] [target="_blank"] { pointer-events:none; }
+</style>
+<script>
+(() => {
+  const key = 'studio.showSensitive';
+  const root = document.documentElement;
+  const channel = 'BroadcastChannel' in window ? new BroadcastChannel('studio.privacy') : null;
+  if (channel) channel.onmessage = event => {
+    document.dispatchEvent(new CustomEvent('labels-changed', {detail:event.data}));
+  };
+  window.saveSensitivity = async (path, enabled, run) => {
+    const response = await fetch(path + '/sensitive', {
+      method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(enabled)
+    });
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    channel?.postMessage(run);
+    return result.sensitive;
+  };
+  function display(show) {
+    root.classList.toggle('revealed', show);
+    for (const button of document.querySelectorAll('[data-reveal]')) {
+      button.textContent = show ? 'Hide sensitive' : 'Show sensitive';
+    }
+    document.dispatchEvent(new Event('visibility-preference'));
+  }
+  function restore() {
+    let show = false;
+    try { show = localStorage.getItem(key) === 'true'; } catch {}
+    display(show);
+  }
+  restore();
+  document.addEventListener('DOMContentLoaded', restore);
+  document.addEventListener('click', async event => {
+    if (!root.classList.contains('revealed') && event.target.closest('[data-sensitive=true] [target="_blank"]')) {
+      event.preventDefault();
+    }
+    const button = event.target.closest('[data-collection]');
+    if (!button) return;
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      const run = button.dataset.collection;
+      await window.saveSensitivity('/api/gallery/' + encodeURIComponent(run), button.dataset.enabled !== 'true', run);
+      if (button.closest('#collections')) document.dispatchEvent(new Event('labels-changed'));
+      else location.reload();
+    } catch {
+      button.disabled = false;
+      button.textContent = 'Save failed · retry';
+    }
+  });
+  window.addEventListener('storage', e => { if (!e.key || e.key === key) restore(); });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('[data-reveal]')) return;
+    const show = !root.classList.contains('revealed');
+    try { localStorage.setItem(key, String(show)); } catch {}
+    display(show);
+  });
+})();
+</script>

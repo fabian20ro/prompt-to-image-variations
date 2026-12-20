@@ -32,7 +32,7 @@ function renderActions(detail, request) {
     status.textContent = 'Queuing…';
     try {
       await postJson('/api/generate-direct', {prompt: detail.prompt, width: detail.width,
-        height: detail.height, images_per_prompt: 1, seed});
+        height: detail.height, images_per_prompt: 1, seed, sensitive: detail.sensitive});
       if (request === selection) viewer.close();
       showToast('Queued in a new collection', 'success');
     } catch (error) {
@@ -64,7 +64,9 @@ function reuse(detail, target) {
       ratios.append(button);
     }
     button.click();
+    classifyDraft(detail.sensitive || privacyCheck.checked);
     field.value = detail.prompt;
+    maskDraft();
     field.dispatchEvent(new Event('input'));
     location.hash = 'create';
     navigate();
@@ -85,7 +87,11 @@ document.querySelector('#close-viewer').onclick = () => viewer.close();
 let cursor = null;
 let revision = 0;
 let selection = 0;
+document.addEventListener('labels-changed', event => {
+  if (viewer.open && viewer.dataset.run === event.detail) viewer.close();
+});
 const favorite = document.querySelector('#favorite');
+const markImage = document.querySelector('#mark-image');
 const favorites = document.querySelector('#favorites');
 const searchBox = document.querySelector('#prompt-search');
 const collectionFilter = document.querySelector('#filter-collection');
@@ -118,6 +124,9 @@ function resetResults() {
 }
 async function inspectImage(item, src) {
   const request = ++selection;
+  viewer.dataset.sensitive = 'true';
+  viewer.dataset.run = item.run_id;
+  markImage.hidden = true;
   favorite.hidden = true;
   replaceDraft.hidden = true;
   actions.hidden = true;
@@ -136,6 +145,29 @@ async function inspectImage(item, src) {
       detail.seed != null && 'Seed ' + detail.seed, detail.model].filter(Boolean).join(' · ');
     caption.textContent = detail.prompt || 'No saved prompt';
     renderActions(detail, request);
+    function updateSensitivity() {
+      viewer.dataset.sensitive = String(detail.sensitive);
+      markImage.hidden = false;
+      markImage.disabled = detail.collection_sensitive;
+      markImage.textContent = detail.collection_sensitive ? 'Sensitive collection' :
+        detail.sensitive ? 'Mark safe' : 'Mark sensitive';
+    }
+    updateSensitivity();
+    markImage.onclick = async () => {
+      markImage.disabled = true;
+      try {
+        detail.sensitive = await window.saveSensitivity(url, !detail.sensitive, item.run_id);
+        if (request === selection) updateSensitivity();
+        refreshImages();
+        refreshCollections();
+        enterGallery();
+      } catch {
+        if (request === selection) {
+          markImage.disabled = false;
+          showToast('Could not update sensitivity', 'error');
+        }
+      }
+    };
     favorite.ariaPressed = String(detail.favorite);
     favorite.hidden = favorite.disabled = false;
     favorite.onclick = async () => {
@@ -177,6 +209,7 @@ function syncGrid(items) {
     }
     const image = tile.firstElementChild;
     tile.dataset.favorite = String(item.favorite);
+    tile.dataset.sensitive = String(item.sensitive);
     tile.setAttribute('aria-label', (item.favorite ? 'Favorite: ' : '') + image.alt);
     const src = '/gallery/' + encodeURIComponent(item.run_id) + '/' +
       encodeURIComponent(item.filename) + '?v=' + item.version;

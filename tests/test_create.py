@@ -71,6 +71,43 @@ def test_gallery_filters_intersect_before_pagination(studio):
         assert [i["filename"] for i in page["items"]] == [f"image_{index}_0.png"]
 
 
+def test_sensitive_collection_covers_future_images_and_preserves_individual_marks(studio):
+    client, _, paths = studio
+    run = paths.prompts_dir / "20261219_111111_batch"
+    run.mkdir()
+    (run / "image_0_0.png").touch()
+    image = f"/api/images/{run.name}/image_0_0.png"
+    album = f"/api/gallery/{run.name}/sensitive"
+    assert client.put(image + "/sensitive", json=True).status_code == 200
+    assert client.put(album, json=True).status_code == 200
+    (run / "image_0_1.png").touch()
+    other = image.replace("_0.png", "_1.png")
+    assert client.put(other + "/sensitive", json=False).status_code == 409
+    restarted = FastAPI()
+    restarted.include_router(routes.router)
+    with TestClient(restarted) as second:
+        assert second.get(other).json()["collection_sensitive"]
+        assert [i["sensitive"] for i in second.get("/api/recent-images").json()] == [True, True]
+        assert second.put(album, json=False).status_code == 200
+        assert not second.get(other).json()["sensitive"]
+        assert second.get(image).json()["sensitive"]
+        assert second.put(image + "/sensitive", json=False).status_code == 200
+        assert not second.get(image).json()["sensitive"]
+        assert second.put("/api/gallery/missing/sensitive", json=True).status_code == 404
+
+
+@pytest.mark.parametrize("route,body", [
+    ("generate-direct", {"prompt": "private text"}),
+    ("generate", {"prompt": "private text"}),
+    ("generate-from-grammar", {"title": "private text", "grammar": '{"origin":["sky"]}'}),
+])
+def test_sensitive_creation_does_not_preview_prompt(studio, route, body):
+    client, queue, _ = studio
+    assert client.post("/api/" + route, json=body | {"sensitive": True}).status_code == 200
+    assert "private text" not in client.get("/api/status").text
+    assert queue.get_state().pending[0].params["sensitive"]
+
+
 def test_direct_job_preserves_literal_prompt_and_validates_settings(studio):
     client, queue, _ = studio
     data = {"prompt": " #sky#\n[blue] ", "images_per_prompt": 4, "seed": 0}
@@ -79,7 +116,7 @@ def test_direct_job_preserves_literal_prompt_and_validates_settings(studio):
     assert client.post("/api/generate-direct", json=data).status_code == 200
     job, = queue.get_state().pending
     assert job.type == "generate_direct"
-    assert job.params == data | {"width": 864, "height": 1152}
+    assert job.params == data | {"width": 864, "height": 1152, "sensitive": False}
     assert client.get("/api/status").json()["pending"][0]["settings"]["images_per_prompt"] == 4
 
 
@@ -181,7 +218,8 @@ def test_gallery_details_use_exact_render_then_fall_back_to_indexed_text(studio)
     detail = client.get(url)
     assert detail.status_code == 200
     assert detail.json() == {"prompt": "Literal #10", "seed": 0, "width": 768, "height": 512,
-                             "model": "qwen-image-2.1-turbo", "favorite": False}
+                             "model": "qwen-image-2.1-turbo", "favorite": False,
+                             "sensitive": False, "collection_sensitive": False}
     sidecar.write_text("invalid")
     fallback = client.get(url).json()
     assert fallback["prompt"] == "Saved prompt" and fallback["width"] == 512

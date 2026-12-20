@@ -587,3 +587,7 @@ Stacked on Create (#97). Tested pagination across new arrivals, saved render det
 ### [2026-12-19] Gallery favorites, search and filters
 
 TDD via public API and Chrome desktop/mobile. Verified persisted favorite state across app instances, combined filters before cursor pagination, search reset and focus recovery after unfavoriting. Full isolated suite: 1265 passed, 2 warnings. Ruff passed. No live queue or inference. #97 merged during verification; master tree matched the tested base.
+
+### [2026-12-19] Visual privacy PR1
+
+TDD for image and collection labels, Create and copy inheritance, persistent browser reveal, masked drafts, cross-tab updates and archives. Worker tests caught the pre-render marker blocking creation; Chrome caught broken legacy archive image paths and stale labels in another tab. Full isolated suite: 1277 passed, 2 warnings, including 51 Chrome tests. Ruff passed. No live queue or model loads.
