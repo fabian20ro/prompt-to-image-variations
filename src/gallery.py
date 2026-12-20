@@ -557,7 +557,7 @@ def _build_interactive_js(run_id: str, grammar_history: list[dict]) -> str:
   }}
 
   document.addEventListener('labels-changed', event => {{
-    if (event.detail === RUN_ID) location.reload();
+    if ([].concat(event.detail).includes(RUN_ID)) location.reload();
   }});
   function addSensitivityButton(card) {{
     const actions = card.querySelector('.card-actions');

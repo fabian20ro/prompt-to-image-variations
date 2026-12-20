@@ -31,6 +31,8 @@ move it to the Archive section at the bottom with a date and reason.
 
 ## Code Patterns & Pitfalls
 
+**[2026-12-20] Preserve selected page boundaries on refresh** — A new image can push the last selected result past the first 40 even before Load more is used. Refill through the previous last item and reconcile selection by run, filename and version, not grid position.
+
 **[2026-12-20] Keep grammar imports independent of Gallery results** — A filtered collection grid is not a complete list of importable grammars. When reading cards from a detached template, use the literal href attribute for the run ID. Chrome showed the correct title but could not select the option when the ID came from the detached anchor's pathname.
 
 **[2026-12-19] Classify before the first render** — A new worker directory may contain the collection privacy marker and logs before the pipeline starts. Treat only those as setup files, not existing output artifacts. Flat archives rename PNGs; propagate labels before publishing the copy.

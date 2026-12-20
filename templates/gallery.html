@@ -1,6 +1,19 @@
+<div class="gallery-navigation">
 <div id="gallery-views" role="group" aria-label="Gallery view">
   <button type="button" aria-pressed="true">Images</button>
   <button type="button" aria-pressed="false">Collections</button>
+</div>
+<button id="start-selection" hidden>Select</button>
+</div>
+<div id="bulk-bar" role="group" aria-label="Selection" hidden>
+  <strong role="status"></strong>
+  <button id="select-loaded">Select loaded</button>
+  <button data-action="sensitive">Mark sensitive</button>
+  <button data-action="safe">Mark safe</button>
+  <button data-action="favorite">Add favorites</button>
+  <button data-action="unfavorite">Remove favorites</button>
+  <button id="cancel-selection">Cancel</button>
+  <span id="bulk-result" role="status"></span>
 </div>
 <template id="common-filters">
   <label>Visibility<select name="visibility">

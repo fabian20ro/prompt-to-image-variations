@@ -17,6 +17,7 @@
   const key = 'studio.showSensitive';
   const root = document.documentElement;
   const channel = 'BroadcastChannel' in window ? new BroadcastChannel('studio.privacy') : null;
+  window.broadcastLabels = runs => channel?.postMessage(runs);
   if (channel) channel.onmessage = event => {
     document.dispatchEvent(new CustomEvent('labels-changed', {detail:event.data}));
   };

@@ -1060,6 +1060,214 @@ def test_filtered_collections_update_on_first_image(queue_site, image_collection
     expect(panel.get_by_role("combobox", name="Contents")).to_have_value("images")
 
 
+@pytest.mark.parametrize("browser_page", [{}, {"viewport": {"width": 375, "height": 812}}], indirect=True)
+def test_bulk_image_selection_favorites_and_keyboard(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    for i in range(1, 5):
+        (image_collection / f"image_{i}_0.png").touch()
+    page.goto(url + "/index#gallery")
+    tiles = page.locator("#image-grid button")
+    expect(tiles).to_have_count(5)
+    select = page.get_by_role("button", name="Select", exact=True)
+    expect(select).to_be_visible(timeout=1200)
+    select.click()
+    bar = page.get_by_role("group", name="Selection")
+    favorite = bar.get_by_role("button", name="Add favorites")
+    expect(favorite).to_be_disabled()
+    tiles.nth(1).click()
+    tiles.nth(3).click(modifiers=["Shift"])
+    expect(bar).to_contain_text("3 selected")
+    tiles.nth(2).press("Space")
+    expect(tiles.nth(2)).to_have_attribute("aria-pressed", "false")
+    expect(bar).to_contain_text("2 selected")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    favorite.click()
+    expect(select).to_be_visible()
+    page.get_by_role("button", name="Favorites", exact=True).click()
+    expect(tiles).to_have_count(2)
+    select.click()
+    tiles.first.press("Enter")
+    expect(bar).to_contain_text("1 selected")
+    page.keyboard.press("Escape")
+    expect(select).to_be_focused()
+    select.click()
+    bar.get_by_role("button", name="Select loaded").click()
+    bar.get_by_role("button", name="Remove favorites").click()
+    expect(tiles).to_have_count(0)
+    assert not queue.get_state().pending
+
+
+def test_bulk_loaded_pagination_and_live_changes(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    for i in range(1, 42):
+        (image_collection / f"image_{i}_0.png").touch()
+    page.goto(url + "/index#gallery")
+    tiles = page.locator("#image-grid button")
+    page.get_by_role("button", name="Select", exact=True).click()
+    bar = page.get_by_role("group", name="Selection")
+    bar.get_by_role("button", name="Select loaded").click()
+    expect(bar).to_contain_text("40 selected")
+    page.get_by_role("button", name="Load more").click()
+    expect(tiles).to_have_count(42)
+    expect(bar).to_contain_text("40 selected")
+    file = image_collection / "image_42_0.png"
+    file.touch()
+    queue.notify_image_ready(image_collection.name, file.name)
+    expect(tiles).to_have_count(43)
+    expect(tiles.first).to_have_attribute("aria-pressed", "false")
+    expect(bar).to_contain_text("40 selected")
+    selected = image_collection / "image_30_0.png"
+    os.utime(selected, (101, 101))
+    queue.notify_image_ready(image_collection.name, selected.name)
+    expect(bar).to_contain_text("39 selected")
+    page.get_by_role("searchbox", name="Search prompts").fill("Blue")
+    expect(bar).to_be_hidden(timeout=1200)
+    expect(tiles).to_have_count(1)
+    page.get_by_role("button", name="Select", exact=True).click()
+    tiles.first.press("Control+a")
+    expect(bar).to_contain_text("1 selected")
+    page.get_by_role("button", name="Collections").click()
+    expect(bar).to_be_hidden()
+    assert not queue.get_state().pending
+
+
+def test_bulk_partial_label_failure_can_be_retried(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    run = image_collection.parent / "20261218_111111_private"
+    run.mkdir()
+    (run / "image_0_0.png").touch()
+    album = url + f"/api/gallery/{run.name}/sensitive"
+    headers = {"Content-Type": "application/json"}
+    assert page.request.put(album, data="true", headers=headers).ok
+    page.goto(url + "/index#gallery")
+    page.get_by_role("button", name="Select", exact=True).click()
+    bar = page.get_by_role("group", name="Selection")
+    bar.get_by_role("button", name="Select loaded").click()
+    sensitive = bar.get_by_role("button", name="Mark sensitive", exact=True)
+    expect(sensitive).to_be_visible(timeout=1200)
+    sensitive.click()
+    expect(bar).to_contain_text("1 selected")
+    expect(bar).to_contain_text("1 updated")
+    expect(bar).to_contain_text("controlled by the collection")
+    expect(page.locator('#image-grid [aria-pressed=true]')).to_have_accessible_name(re.compile(run.name))
+    expect(page.locator('#image-grid [aria-pressed=false] img')).to_have_css("filter", re.compile("blur"))
+    assert page.request.put(album, data="false", headers=headers).ok
+    sensitive.click()
+    expect(bar).to_be_hidden()
+    assert len(page.request.get(url + "/api/images?visibility=sensitive").json()["items"]) == 2
+    page.get_by_role("button", name="Select", exact=True).click()
+    bar.get_by_role("button", name="Select loaded").click()
+    bar.get_by_role("button", name="Mark safe").click()
+    expect(bar).to_be_hidden()
+    expect(page.locator("#image-grid img").first).to_have_css("filter", "none")
+    expect(page.locator("#recent img").first).to_have_css("filter", "none")
+    assert not queue.get_state().pending
+
+
+@pytest.mark.parametrize("browser_page", [{}, {"viewport": {"width": 375, "height": 812}}], indirect=True)
+def test_bulk_collections_exclude_archive_and_keep_private_images(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    run = image_collection.parent / "20261218_111111_other"
+    run.mkdir()
+    (run / "image.metaprompt.json").write_text('{"user_prompt":"Other"}')
+    (run / "image_gallery.html").touch()
+    (run / "image_0_0.png").touch()
+    image = url + f"/api/images/{image_collection.name}/image_0_0.png"
+    assert page.request.put(image + "/sensitive", data="true", headers={"Content-Type": "application/json"}).ok
+    assert page.request.post(url + f"/api/gallery/{image_collection.name}/archive").ok
+    page.goto(url + "/index#gallery")
+    page.get_by_role("button", name="Collections").click()
+    cards = page.locator("#collections .card")
+    expect(cards).to_have_count(3)
+    select = page.get_by_role("button", name="Select", exact=True)
+    expect(select).to_be_visible(timeout=1200)
+    select.click()
+    bar = page.get_by_role("group", name="Selection")
+    expect(bar.get_by_role("button", name="Add favorites")).to_have_count(0)
+    expect(page.get_by_role("button", name="Delete gallery")).to_have_count(0)
+    active = page.locator("#collections .card:not(.archive)")
+    active.first.click()
+    expect(bar).to_contain_text("1 selected")
+    active.last.press("Space")
+    expect(bar).to_contain_text("2 selected")
+    expect(page.locator("#collections .archive")).not_to_have_attribute("aria-pressed", "true")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    bar.get_by_role("button", name="Mark sensitive").click()
+    expect(select).to_be_visible()
+    expect(active.locator("img").last).to_have_css("filter", re.compile("blur"))
+    assert page.request.get(image).json()["collection_sensitive"]
+    select.click()
+    bar.get_by_role("button", name="Select loaded").click()
+    expect(bar).to_contain_text("2 selected")
+    bar.get_by_role("button", name="Mark safe").click()
+    expect(select).to_be_visible()
+    detail = page.request.get(image).json()
+    assert detail["sensitive"] and not detail["collection_sensitive"]
+    expect(active.locator("img").last).to_have_css("filter", "none")
+    expect(page.locator("#collections .archive img")).to_have_css("filter", re.compile("blur"))
+    assert not queue.get_state().pending
+
+
+def test_bulk_first_page_keeps_selected_tail_on_arrival(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    for i in range(1, 40):
+        (image_collection / f"image_{i}_0.png").touch()
+    page.goto(url + "/index#gallery")
+    tiles = page.locator("#image-grid button")
+    expect(tiles).to_have_count(40)
+    page.get_by_role("button", name="Select", exact=True).click()
+    tiles.last.click()
+    newcomer = image_collection / "image_40_0.png"
+    newcomer.touch()
+    queue.notify_image_ready(image_collection.name, newcomer.name)
+    expect(tiles.first).to_have_accessible_name(re.compile(newcomer.name))
+    expect(tiles.last).to_have_attribute("aria-pressed", "true", timeout=1200)
+    expect(tiles).to_have_count(41)
+
+
+def test_bulk_network_error_preserves_retry_and_cross_tab_privacy(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index#gallery")
+    other = page.context.new_page()
+    other.goto(url + "/index")
+    expect(other.locator("#recent img")).to_have_css("filter", "none")
+    page.get_by_role("button", name="Select", exact=True).click()
+    bar = page.get_by_role("group", name="Selection")
+    page.locator("#image-grid button").click()
+    action = bar.get_by_role("button", name="Mark sensitive", exact=True)
+    path = "/api/images/bulk"
+    page.request.post(url + "/_test/fault", data={"path": path, "status": 503})
+    action.click()
+    expect(bar).to_contain_text("Try again")
+    expect(bar).to_contain_text("1 selected")
+    page.request.post(url + "/_test/fault", data={"path": path})
+    action.click()
+    expect(bar).to_be_hidden()
+    expect(other.locator("#recent img")).to_have_css("filter", re.compile("blur"))
+    assert not queue.get_state().pending
+
+
+def test_bulk_cannot_target_previous_filter_while_results_pending(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index#gallery")
+    select = page.get_by_role("button", name="Select", exact=True)
+    expect(select).to_be_visible()
+    page.request.post(url + "/_test/fault", data={"path": "/api/images", "delay": 1})
+    page.get_by_role("searchbox", name="Search prompts").fill("Unknown")
+    expect(select).to_be_hidden(timeout=500)
+    expect(page.locator("#image-status")).to_contain_text("No matching images")
+    page.get_by_role("button", name="Reset filters").click()
+    expect(select).to_be_visible()
+
+
 @pytest.mark.parametrize("target", ["Reuse prompt", "Create variations"])
 def test_gallery_reuse_is_an_editable_draft(queue_site, image_collection, browser_page, target):
     url, queue = queue_site

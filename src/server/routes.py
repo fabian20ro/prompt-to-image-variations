@@ -19,6 +19,8 @@ from sse_starlette.sse import EventSourceResponse
 
 from .app import get_queue_manager, get_worker, get_shutdown_event
 from .models import (
+    BulkImages,
+    BulkCollections,
     GenerateRequest,
     DirectRequest,
     GenerateFromGrammarRequest,
@@ -227,6 +229,10 @@ def image_details(run_id: str, filename: str):
 @router.put("/api/images/{run_id}/{filename}/sensitive")
 def set_image_sensitive(run_id: str, filename: str, enabled: bool = Body(..., strict=True)):
     image = _gallery_image(run_id, filename)
+    return _save_sensitivity(image, enabled)
+
+
+def _save_sensitivity(image: Path, enabled: bool):
     if collection_sensitive(image.parent):
         raise HTTPException(409, "Sensitivity is controlled by the collection")
     mark(image, enabled)
@@ -246,7 +252,11 @@ def set_collection_sensitive(run_id: str, enabled: bool = Body(..., strict=True)
 @router.put("/api/images/{run_id}/{filename}/favorite")
 def set_favorite(run_id: str, filename: str, favorite: bool = Body(..., strict=True)):
     image = _gallery_image(run_id, filename)
-    marker = _favorite(image, image.stat().st_mtime_ns)
+    return _save_favorite(image, image.stat().st_mtime_ns, favorite)
+
+
+def _save_favorite(image: Path, version: int, favorite: bool):
+    marker = _favorite(image, version)
     if favorite:
         try:
             marker.touch(exist_ok=False)
@@ -256,6 +266,39 @@ def set_favorite(run_id: str, filename: str, favorite: bool = Body(..., strict=T
     else:
         marker.unlink(missing_ok=True)
     return {"favorite": favorite}
+
+
+@router.post("/api/images/bulk")
+def bulk_images(request: BulkImages):
+    def update(item):
+        image = _gallery_image(item.run_id, item.filename)
+        version = image.stat().st_mtime_ns
+        if str(version) != item.version:
+            raise HTTPException(409, "Image changed")
+        if request.action in ("favorite", "unfavorite"):
+            _save_favorite(image, version, request.action == "favorite")
+        else:
+            _save_sensitivity(image, request.action == "sensitive")
+
+    return _apply_labels(request.items, update)
+
+
+@router.post("/api/collections/bulk")
+def bulk_collections(request: BulkCollections):
+    return _apply_labels(request.items, lambda item: set_collection_sensitive(
+        item.run_id, request.action == "sensitive"))
+
+
+def _apply_labels(items, update):
+    failed = []
+    for index, item in enumerate(items):
+        try:
+            update(item)
+        except HTTPException as error:
+            failed.append({"index": index, "reason": error.detail})
+        except OSError:
+            failed.append({"index": index, "reason": "Could not save label"})
+    return {"failed": failed}
 
 
 @router.get("/api/status", response_model=StatusResponse)
