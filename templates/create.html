@@ -35,15 +35,15 @@
         <button type="button">2</button><button type="button">4</button><button type="button">8</button>
         <input aria-label="Custom image count" type="number" min="1" max="100" placeholder="…">
       </fieldset>
-      <fieldset id="ratios"><legend>Aspect ratio</legend>
-        <button type="button" data-size="864x1152" aria-pressed="true">3:4</button>
+      <fieldset id="ratios"><legend>Aspect ratio · <span id="ratio-resolution"></span></legend>
+        <button type="button" data-size="864x1152">3:4</button>
         <button type="button" data-size="1024x1024">1:1</button>
         <button type="button" data-size="1152x864">4:3</button>
-        <button type="button" data-size="720x1280">9:16</button>
+        <button type="button" data-size="720x1280" aria-pressed="true">9:16</button>
         <button type="button" data-size="1280x720">16:9</button>
       </fieldset>
     </div>
-    <label><input name="sensitive" type="checkbox"> Mark generated content as sensitive</label>
+    <label><input name="sensitive" type="checkbox" checked> Mark generated content as sensitive</label>
     <div class="studio-actions">
       <details><summary>Advanced</summary>
         <div id="variation-options" hidden>

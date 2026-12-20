@@ -545,6 +545,24 @@ def test_deleted_gallery_completion_never_links_to_missing_gallery(queue_site, b
 
 
 @pytest.mark.parametrize("browser_page", [{}, {"viewport": {"width": 390, "height": 844}}], indirect=True)
+def test_studio_ratio_resolution(queue_site, browser_page):
+    url, _ = queue_site
+    page = browser_page
+    page.goto(url + "/index")
+    legend = page.locator("#ratios legend")
+    expect(legend).to_contain_text("720 × 1280 px", timeout=1500)
+    wide = page.get_by_role("button", name="16:9", exact=True)
+    wide.hover()
+    expect(wide).to_have_attribute("title", "1280 × 720 px")
+    expect(legend).to_contain_text("720 × 1280 px")
+    wide.press("Space")
+    expect(legend).to_contain_text("1280 × 720 px")
+    page.set_viewport_size({"width": 360, "height": 740})
+    page.get_by_role("button", name="9:16", exact=True).click()
+    expect(legend).to_contain_text("720 × 1280 px")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
 def test_studio_direct_form_and_live_grid(queue_site, browser_page, tmp_path):
     url, queue = queue_site
     page = browser_page
@@ -552,6 +570,7 @@ def test_studio_direct_form_and_live_grid(queue_site, browser_page, tmp_path):
     expect(page.get_by_role("button", name="Generate 1 image")).to_be_visible(timeout=1500)
     prompt = page.get_by_label("Prompt", exact=True)
     prompt.fill("Rain\n#one#")
+    page.get_by_label("Mark generated content as sensitive").uncheck()
     page.get_by_role("button", name="4", exact=True).click()
     page.get_by_role("button", name="1:1", exact=True).click()
     page.get_by_role("button", name="Generate 4 images").click()
@@ -579,6 +598,7 @@ def test_studio_variations_review_and_render(queue_site, browser_page):
     page = browser_page
     page.goto(url + "/index")
     page.get_by_label("Prompt", exact=True).fill("Winter sunrise")
+    page.get_by_role("button", name="Show sensitive").click()
     page.get_by_role("button", name="Variations", exact=True).click(timeout=1500)
     page.get_by_role("button", name="Create 50 prompts").click()
     expect(page.locator("#queue-text")).to_contain_text("1 waiting")
@@ -589,6 +609,7 @@ def test_studio_variations_review_and_render(queue_site, browser_page):
     expect(page.locator("#queue-text")).to_contain_text("2 waiting")
     first, second = queue.get_state().pending
     assert first.params["generate_images"] is False
+    assert first.params["sensitive"] and second.params["sensitive"]
     assert second.params["generate_images"] is True
     assert second.params["count"] == 3 and second.params["images_per_prompt"] == 2
     assert second.params["prompt"] == "Winter sunrise"
@@ -611,6 +632,7 @@ def test_studio_grammar_preview_and_submit(queue_site, browser_page):
     expect(page.locator("#queue-text")).to_contain_text("1 waiting")
     task, = queue.get_state().pending
     assert task.type == "generate_from_grammar" and task.params["generate_images"]
+    assert task.params["sensitive"]
 
 
 def test_studio_import_existing_gallery_and_mobile_layout(queue_site, browser_page, tmp_path):
@@ -619,6 +641,7 @@ def test_studio_import_existing_gallery_and_mobile_layout(queue_site, browser_pa
     page.set_viewport_size({"width": 375, "height": 812})
     page.goto(url + "/index")
     page.get_by_role("button", name="Grammar", exact=True).click()
+    page.get_by_role("button", name="Show sensitive").click()
     run = tmp_path / "prompts" / "20261219_111111_import"
     run.mkdir()
     (run / "image.metaprompt.json").write_text('{"prefix":"image","user_prompt":"Quiet train"}')
@@ -644,6 +667,7 @@ def test_studio_keeps_batch_counts_separate_and_restores_draft(queue_site, brows
     page = browser_page
     page.goto(url + "/index")
     page.get_by_label("Prompt", exact=True).fill("Fog over the canal")
+    page.get_by_label("Mark generated content as sensitive").uncheck()
     page.get_by_role("button", name="8", exact=True).click()
     page.get_by_role("button", name="Variations", exact=True).click()
     page.get_by_label("Generate images automatically").check()
@@ -651,6 +675,7 @@ def test_studio_keeps_batch_counts_separate_and_restores_draft(queue_site, brows
     page.get_by_role("button", name="Direct", exact=True).click()
     expect(page.locator("#generate-form [type=submit]")).to_have_text("Generate 8 images")
     page.reload()
+    expect(page.get_by_label("Mark generated content as sensitive")).not_to_be_checked()
     expect(page.get_by_label("Prompt", exact=True)).to_have_value("Fog over the canal")
     assert not queue.get_state().pending
 
@@ -887,11 +912,13 @@ def test_privacy_create_and_rerender(queue_site, image_collection, browser_page)
     page.goto(url + "/index")
     toggle = page.get_by_role("checkbox", name="Mark generated content as sensitive")
     expect(toggle).to_be_visible(timeout=1200)
-    toggle.check()
+    expect(toggle).to_be_checked()
     page.locator("#prompt").fill("Private text")
     page.get_by_role("button", name="Generate 1 image", exact=True).click()
     expect(page.locator("#queue-text")).to_contain_text("1 waiting")
     assert queue.get_state().pending[0].params["sensitive"]
+    params = queue.get_state().pending[0].params
+    assert (params["width"], params["height"]) == (720, 1280)
     page.locator("#recent img").click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_role("button", name="Mark sensitive", exact=True).click()
@@ -1274,6 +1301,7 @@ def test_gallery_reuse_is_an_editable_draft(queue_site, image_collection, browse
     page = browser_page
     page.goto(url + "/index")
     page.get_by_label("Prompt", exact=True).fill("Work in progress")
+    page.get_by_role("button", name="Show sensitive").click()
     page.get_by_role("button", name="8", exact=True).click()
     page.get_by_role("link", name="Gallery", exact=True).click()
     page.locator("#image-grid button").first.click()
@@ -1290,7 +1318,7 @@ def test_gallery_reuse_is_an_editable_draft(queue_site, image_collection, browse
         expect(page.locator("#queue-text")).to_contain_text("1 waiting")
         job, = queue.get_state().pending
         assert job.params == {"prompt": "#Blue <hour>", "width": 768, "height": 512,
-                              "seed": None, "images_per_prompt": 1, "sensitive": False}
+                              "seed": None, "images_per_prompt": 1, "sensitive": True}
     else:
         expect(page.get_by_role("button", name="Create 50 prompts")).to_be_visible()
 
