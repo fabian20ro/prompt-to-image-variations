@@ -2,9 +2,47 @@
   <button type="button" aria-pressed="true">Images</button>
   <button type="button" aria-pressed="false">Collections</button>
 </div>
-<section id="image-list" aria-label="Newest images">
-  <div id="image-filters">
+<template id="common-filters">
+  <label>Visibility<select name="visibility">
+    <option value="">All</option><option value="safe">Safe only</option>
+    <option value="sensitive">Sensitive only</option>
+  </select></label>
+  <label>Sort<select name="sort">
+    <option value="">Newest first</option><option value="oldest">Oldest first</option>
+  </select></label>
+  <details>
+    <summary>More filters</summary>
+    <div class="filter-options">
+      <label>Source<select name="source">
+        <option value="">All sources</option><option value="direct">Direct</option>
+        <option value="variations">Variations</option><option value="grammar">Grammar</option>
+      </select></label>
+      <label>From<input type="date" name="start"></label>
+      <label>Through<input type="date" name="end"></label>
+    </div>
+  </details>
+</template>
+<template id="collection-controls">
+  <div id="collection-filters" class="gallery-filters">
+    <label>Search collections<input type="search" name="q" placeholder="Collection title"></label>
+    <button type="button">Reset filters</button>
+    <label>Scope<select name="scope">
+      <option value="">All collections</option><option value="active">Active</option>
+      <option value="archived">Archived</option>
+    </select></label>
+    <label>Contents<select name="contents">
+      <option value="">Any contents</option><option value="images">With images</option>
+      <option value="empty">Empty</option>
+    </select></label>
+    <label class="check"><input type="checkbox" name="favorites"> Has favorites</label>
+    <label class="check"><input type="checkbox" name="has_sensitive"> Has sensitive images</label>
+  </div>
+</template>
+<section id="image-list" aria-label="Images">
+  <div id="image-filters" class="gallery-filters">
     <label>Search prompts<input type="search" id="prompt-search" placeholder="Words or phrase"></label>
+    <button id="favorites" type="button" aria-pressed="false">Favorites</button>
+    <button id="reset-filters" type="button">Reset filters</button>
     <label>Collection<select id="filter-collection"><option value="">All collections</option></select></label>
     <label>Orientation<select id="filter-orientation">
       <option value="">Any orientation</option>
@@ -12,8 +50,10 @@
       <option value="landscape">Landscape</option>
       <option value="square">Square</option>
     </select></label>
-    <button id="favorites" type="button" aria-pressed="false">Favorites</button>
-    <button id="reset-filters" type="button">Reset filters</button>
+    <label>Render<select name="render">
+      <option value="">All renders</option><option value="original">Original</option>
+      <option value="enhanced">Enhanced</option>
+    </select></label>
   </div>
   <div id="image-grid"></div>
   <p id="image-status" role="status"></p>

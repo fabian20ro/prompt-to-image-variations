@@ -760,6 +760,7 @@ def test_gallery_search_and_reset(queue_site, image_collection, browser_page):
     query.fill("SUNRISE")
     expect(tiles).to_have_count(1)
     expect(tiles.first).to_have_accessible_name(re.compile(other.name))
+    page.locator("#image-list").get_by_text("More filters", exact=True).click()
     collection = page.get_by_role("combobox", name="Collection", exact=True)
     collection.select_option(image_collection.name)
     expect(tiles).to_have_count(0)
@@ -944,6 +945,119 @@ def test_privacy_legacy_archive_reveals_working_preview(queue_site, image_collec
     page.get_by_role("button", name="Show sensitive").click()
     expect(image).to_have_css("filter", "none")
     expect(image).to_have_js_property("naturalWidth", 16, timeout=1200)
+
+
+@pytest.mark.parametrize("browser_page", [{}, {"viewport": {"width": 375, "height": 812}}], indirect=True)
+def test_extended_images_visibility_sort_and_reset(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    from PIL import Image
+    from datetime import datetime
+    stamp = datetime(2026, 12, 12, 15).timestamp()
+    for i in range(3):
+        file = image_collection / f"image_{i}_0.png"
+        Image.new("RGB", (32 if i else 16, 16 if i else 8)).save(file)
+        file.with_suffix(".generation.json").write_text('{"prompt":"Blue","width":16,"height":8}')
+        os.utime(file, (stamp + i, stamp + i))
+        if i:
+            assert page.request.put(f"{url}/api/images/{image_collection.name}/{file.name}/sensitive",
+                                    data="true", headers={"Content-Type": "application/json"}).ok
+    page.goto(url + "/index#gallery")
+    tiles = page.locator("#image-grid button")
+    expect(tiles).to_have_count(3)
+    visibility = page.get_by_role("combobox", name="Visibility", exact=True)
+    expect(visibility).to_be_visible(timeout=1200)
+    visibility.select_option("sensitive")
+    expect(tiles).to_have_count(2)
+    expect(tiles.first.locator("img")).to_have_css("filter", re.compile("blur"))
+    page.get_by_role("button", name="Show sensitive").click()
+    expect(tiles.first.locator("img")).to_have_css("filter", "none")
+    expect(tiles).to_have_count(2)
+    page.get_by_role("combobox", name="Sort", exact=True).select_option("oldest")
+    expect(tiles.first).to_have_accessible_name(re.compile("image_1_0"))
+    page.get_by_text("More filters", exact=False).first.click()
+    page.get_by_role("combobox", name="Source", exact=True).select_option("grammar")
+    expect(tiles).to_have_count(0)
+    page.get_by_role("combobox", name="Source", exact=True).select_option("direct")
+    page.get_by_role("combobox", name="Render", exact=True).select_option("original")
+    expect(tiles).to_have_count(0)
+    page.get_by_role("combobox", name="Render", exact=True).select_option("enhanced")
+    expect(tiles).to_have_count(2)
+    page.locator("#image-list").get_by_label("From", exact=True).fill("2026-12-13")
+    expect(tiles).to_have_count(0)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("button", name="Reset filters").click()
+    expect(tiles).to_have_count(3)
+    expect(page.get_by_role("button", name="Hide sensitive")).to_be_visible()
+    assert not queue.get_state().pending
+
+
+@pytest.mark.parametrize("browser_page", [{}, {"viewport": {"width": 375, "height": 812}}], indirect=True)
+def test_extended_collections_filters_preserve_grammar_import(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    run = image_collection.parent / "20261218_111111_import"
+    run.mkdir()
+    (run / "image.metaprompt.json").write_text('{"source":"from_grammar_text","user_prompt":"Quiet train"}')
+    (run / "image_grammar.json").write_text('{"origin":["train"]}')
+    (run / "image_gallery.html").touch()
+    image = url + f"/api/images/{image_collection.name}/image_0_0.png"
+    for label in ["favorite", "sensitive"]:
+        assert page.request.put(image + "/" + label, data="true", headers={"Content-Type": "application/json"}).ok
+    assert page.request.post(url + f"/api/gallery/{image_collection.name}/archive").ok
+    page.goto(url + "/index#gallery")
+    page.get_by_role("button", name="Collections").click()
+    panel = page.locator("#collection-list")
+    search = panel.get_by_role("searchbox", name="Search collections")
+    expect(search).to_be_visible(timeout=1200)
+    cards = panel.locator(".card")
+    expect(cards).to_have_count(3)
+    panel.get_by_role("combobox", name="Sort").select_option("oldest")
+    expect(cards.first).to_contain_text("Quiet train")
+    search.fill("train")
+    expect(cards).to_have_count(1)
+    search.fill("")
+    panel.get_by_role("combobox", name="Visibility").select_option("sensitive")
+    expect(cards).to_have_count(2)
+    panel.get_by_text("More filters").click()
+    panel.get_by_role("combobox", name="Scope").select_option("archived")
+    expect(cards).to_have_count(1)
+    expect(panel.locator(".flat-archive img")).to_have_css("filter", re.compile("blur"))
+    panel.get_by_role("combobox", name="Scope").select_option("active")
+    panel.get_by_label("Has favorites").check()
+    panel.get_by_label("Has sensitive images").check()
+    expect(panel.locator("a.card")).to_have_count(1)
+    panel.get_by_role("combobox", name="Contents").select_option("empty")
+    expect(cards).to_have_count(0)
+    expect(panel).to_contain_text("No matching collections")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("link", name="Create", exact=True).click()
+    page.get_by_role("button", name="Grammar", exact=True).click()
+    expect(page.get_by_label("Import from gallery")).to_contain_text("Quiet train")
+    page.get_by_role("link", name="Gallery", exact=True).click()
+    expect(cards).to_have_count(0)
+    panel.get_by_role("button", name="Reset filters").click()
+    expect(cards).to_have_count(3)
+    assert not queue.get_state().pending
+
+
+def test_filtered_collections_update_on_first_image(queue_site, image_collection, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    run = image_collection.parent / "20261218_111111_pending"
+    run.mkdir()
+    (run / "image.metaprompt.json").write_text('{"user_prompt":"Quiet train"}')
+    (run / "image_gallery.html").touch()
+    page.goto(url + "/index#gallery")
+    page.get_by_role("button", name="Collections").click()
+    panel = page.locator("#collection-list")
+    panel.get_by_text("More filters").click()
+    panel.get_by_role("combobox", name="Contents").select_option("images")
+    expect(panel.locator(".card")).to_have_count(1)
+    (run / "image_0_0.png").touch()
+    queue.notify_image_ready(run.name, "image_0_0.png")
+    expect(panel.locator(".card")).to_have_count(2, timeout=2200)
+    expect(panel.get_by_role("combobox", name="Contents")).to_have_value("images")
 
 
 @pytest.mark.parametrize("target", ["Reuse prompt", "Create variations"])

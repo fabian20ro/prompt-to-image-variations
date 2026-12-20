@@ -96,6 +96,47 @@ const favorites = document.querySelector('#favorites');
 const searchBox = document.querySelector('#prompt-search');
 const collectionFilter = document.querySelector('#filter-collection');
 const orientationFilter = document.querySelector('#filter-orientation');
+function setupFilters(panel, refresh) {
+  const controls = document.querySelector('#common-filters').content.cloneNode(true);
+  const details = controls.querySelector('details');
+  const options = details.querySelector('.filter-options');
+  options.append(...panel.querySelectorAll(':scope > button ~ label'));
+  panel.querySelector('button').before(controls);
+  panel.append(details);
+  panel.addEventListener('change', event => {
+    if (event.target.type !== 'search') refresh();
+  });
+  return params => {
+    let count = 0;
+    for (const field of panel.querySelectorAll('select,input')) {
+      if (field.type === 'checkbox' && !field.checked) continue;
+      if (!field.value) continue;
+      if (field.name) params.set(field.name, field.type === 'checkbox' ? 'true' : field.value);
+      if (details.contains(field)) count++;
+    }
+    details.querySelector('summary').textContent = count ? 'More filters · ' + count : 'More filters';
+    return !params.has('start') || !params.has('end') || params.get('start') <= params.get('end');
+  };
+}
+const imagePanel = document.querySelector('#image-filters');
+const readImages = setupFilters(imagePanel, resetResults);
+const collectionList = document.querySelector('#collection-list');
+collectionList.prepend(document.querySelector('#collection-controls').content.cloneNode(true));
+const collectionPanel = document.querySelector('#collection-filters');
+const readCollections = setupFilters(collectionPanel, filterCollections);
+let collectionTimer;
+collectionPanel.querySelector('[type=search]').oninput = () => {
+  ++collectionVersion;
+  clearTimeout(collectionTimer);
+  collectionTimer = setTimeout(filterCollections, 250);
+};
+collectionPanel.querySelector('button').onclick = () => {
+  for (const field of collectionPanel.querySelectorAll('input,select')) {
+    if (field.type === 'checkbox') field.checked = false;
+    else field.value = '';
+  }
+  filterCollections();
+};
 let searchTimer;
 searchBox.oninput = () => {
   clearTimeout(searchTimer);
@@ -103,9 +144,8 @@ searchBox.oninput = () => {
   more.disabled = true;
   searchTimer = setTimeout(resetResults, 250);
 };
-collectionFilter.onchange = orientationFilter.onchange = resetResults;
 document.querySelector('#reset-filters').onclick = () => {
-  searchBox.value = collectionFilter.value = orientationFilter.value = '';
+  for (const field of imagePanel.querySelectorAll('input,select')) field.value = '';
   favorites.ariaPressed = 'false';
   resetResults();
 };
@@ -225,6 +265,12 @@ async function loadImages(append = false) {
   if (searchBox.value.trim()) params.set('q', searchBox.value.trim());
   if (collectionFilter.value) params.set('collection', collectionFilter.value);
   if (orientationFilter.value) params.set('orientation', orientationFilter.value);
+  if (!readImages(params)) {
+    imageStatus.textContent = 'Choose an end date on or after the start date.';
+    more.hidden = true;
+    syncGrid([]);
+    return;
+  }
   const filtered = params.size > 0;
   more.disabled = true;
   imageStatus.textContent = 'Loading…';
@@ -276,11 +322,14 @@ views.onclick = event => {
   const images = event.target === views.firstElementChild;
   document.querySelector('#collection-list').hidden = images;
   document.querySelector('#image-list').hidden = !images;
-  if (!images) refreshCollections();
+  if (images) loadImages();
+  else filterCollections();
 };
 for (const event of ['image_ready', 'task_completed', 'status']) es.addEventListener(event, enterGallery);
 function enterGallery() {
-  if (location.hash === '#gallery') loadImages();
+  if (location.hash !== '#gallery') return;
+  if (collectionList.hidden) loadImages();
+  else filterCollections();
 }
 window.addEventListener('hashchange', enterGallery);
 enterGallery();

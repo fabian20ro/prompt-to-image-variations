@@ -1,12 +1,18 @@
-#image-filters { display:flex; align-items:end; flex-wrap:wrap; gap:12px; margin-bottom:20px; text-align:left; }
-#image-filters label { flex:1 1 165px; min-width:0; color:#b4c3c6; font-size:14px; }
-#image-filters label:first-child { flex:2 1 240px; }
-#image-filters :is(button,input,select) { box-sizing:border-box; min-height:44px; padding:8px 12px; font-size:16px; border:1px solid #435055; color:#edf2f2; background:#192225; border-radius:10px; }
-#image-filters :is(input,select) { display:block; margin-top:6px; width:100%; }
-#image-filters button { cursor:pointer; }
+.gallery-filters, .filter-options { display:flex; align-items:end; flex-wrap:wrap; gap:12px; text-align:left; }
+.gallery-filters { margin-bottom:20px; color-scheme:dark; }
+.gallery-filters label { flex:1 1 145px; min-width:0; color:#b4c3c6; font-size:14px; }
+.gallery-filters > label:first-child { flex:2 1 220px; }
+.gallery-filters :is(button,input,select) { box-sizing:border-box; min-width:0; min-height:44px; padding:8px 10px; font-size:16px; border:1px solid #435055; color:#edf2f2; background:#192225; border-radius:10px; }
+.gallery-filters :is(input,select) { display:block; margin-top:6px; width:100%; }
+.gallery-filters button { cursor:pointer; }
+.gallery-filters .check { display:flex; align-items:center; gap:8px; min-height:44px; cursor:pointer; }
+.gallery-filters .check input { margin:0; width:19px; min-height:19px; height:19px; flex:none; }
+#collection-list .grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr)); }
+.gallery-filters details { flex-basis:100%; min-width:0; grid-column:1/-1; }
+.gallery-filters summary { color:#9cf4ce; cursor:pointer; line-height:44px; }
 @media(max-width:600px) {
-  #image-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-  #image-filters label:first-child { grid-column:1/-1; }
+  .gallery-filters, .filter-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .gallery-filters > label:first-child { grid-column:1/-1; }
 }
 #image-filters [aria-pressed=true], #viewer #favorite[aria-pressed=true] { border-color:#efc570; color:#ffda90; background:#45381c; }
 #favorite::before { content:"☆ "; }

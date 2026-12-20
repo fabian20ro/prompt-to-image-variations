@@ -41,11 +41,12 @@ const picker = document.querySelector('#import');
 try { privacyCheck.checked = sessionStorage.getItem('create.sensitive') === 'true'; } catch {}
 maskDraft();
 const collections = document.querySelector('#collections');
+let grammarCards = collections.querySelectorAll('[data-importable]');
 function listGrammars() {
   const previous = picker.value;
   picker.length = 1;
-  for (const card of collections.querySelectorAll('[data-importable]')) {
-    const id = card.pathname.split('/').pop();
+  for (const card of grammarCards) {
+    const id = card.getAttribute('href').split('/').pop();
     const masked = card.hasAttribute('data-private-text') && !document.documentElement.classList.contains('revealed');
     const option = new Option(masked ? 'Sensitive collection' : card.querySelector('.prompt').textContent,
       id, false, previous === id);
@@ -238,25 +239,54 @@ async function refreshImages() {
 const es = connectSSE();
 initQueuePanel(es);
 let collectionVersion = 0;
-async function refreshCollections() {
-  const current = ++collectionVersion;
+let grammarVersion = 0;
+function refreshCollections() {
+  if (!collectionList.hidden) filterCollections();
+  refreshGrammars();
+}
+async function refreshGrammars() {
+  const current = ++grammarVersion;
   try {
     const response = await fetch('/api/collections', {cache: 'no-store'});
     if (!response.ok) throw new Error();
     const cards = await response.text();
-    if (current !== collectionVersion) return;
-    collections.innerHTML = cards;
-    document.querySelector('#gallery .subtitle').textContent =
-      collections.querySelectorAll('.card').length + ' generation runs';
+    if (current !== grammarVersion) return;
+    const template = document.createElement('template');
+    template.innerHTML = cards;
+    grammarCards = template.content.querySelectorAll('[data-importable]');
     listGrammars();
   } catch {
     showToast('Could not refresh galleries', 'error');
   }
 }
-es.addEventListener('task_completed', refreshCollections);
-window.addEventListener('hashchange', () => {
-  if (location.hash === '#gallery') refreshCollections();
-});
+async function filterCollections() {
+  clearTimeout(collectionTimer);
+  const current = ++collectionVersion;
+  const params = new URLSearchParams();
+  const status = collectionList.querySelector('.subtitle');
+  status.setAttribute('role', 'status');
+  if (!readCollections(params)) {
+    status.textContent = 'Choose an end date on or after the start date.';
+    collections.replaceChildren();
+    return;
+  }
+  if (!params.has('scope')) params.set('scope', 'all');
+  try {
+    const response = await fetch('/api/collections?' + params, {cache:'no-store'});
+    if (!response.ok) throw new Error();
+    const cards = await response.text();
+    if (current !== collectionVersion) return;
+    collections.innerHTML = cards;
+    const count = collections.querySelectorAll('.card').length;
+    if (!count) collections.replaceChildren();
+    status.textContent = count ? count + (count === 1 ? ' collection' : ' collections') : 'No matching collections.';
+  } catch {
+    if (current !== collectionVersion) return;
+    collections.replaceChildren();
+    status.textContent = 'Could not load collections.';
+  }
+}
+es.addEventListener('task_completed', refreshGrammars);
 es.addEventListener('task_log', event => {
   const {timestamp, message} = JSON.parse(event.data);
   appendLog(timestamp, message);

@@ -18,6 +18,7 @@ from html_components import (
 
 
 from privacy import collection_button, collection_sensitive, privacy_head, sensitive
+from gallery_filters import source_name
 
 
 def active_collections(prompts_dir: Path) -> list[dict]:
@@ -25,7 +26,7 @@ def active_collections(prompts_dir: Path) -> list[dict]:
     active_runs = []
     if prompts_dir.exists():
         for run_dir in prompts_dir.iterdir():
-            if not run_dir.is_dir():
+            if run_dir.is_symlink() or not run_dir.is_dir():
                 continue
 
             # Check if directory name matches timestamp pattern
@@ -40,9 +41,25 @@ def active_collections(prompts_dir: Path) -> list[dict]:
 
 
 def collection_cards(runs: list[dict], interactive: bool = True) -> str:
-    return "\n".join(_build_card_html(run, interactive) for run in runs) or (
+    return "\n".join(
+        _build_flat_archive_card_html(run, interactive) if run.get("is_flat_archive")
+        else _build_card_html(run, interactive, run.get("is_archive", False))
+        for run in runs
+    ) or (
         '<p class="empty">No galleries found. Generate some images first!</p>'
     )
+
+
+def archive_collections(saved_dir: Path) -> tuple[list[dict], list[dict]]:
+    legacy = []
+    if not saved_dir.is_dir():
+        return legacy, []
+    for folder in saved_dir.iterdir():
+        if folder.is_dir() and not folder.is_symlink():
+            info = _extract_run_info(folder, is_archive=True)
+            if info:
+                legacy.append(info)
+    return legacy, _extract_flat_archive_infos(saved_dir)
 
 
 def generate_master_index(generated_dir: Path, interactive: bool = False) -> Path:
@@ -63,21 +80,7 @@ def generate_master_index(generated_dir: Path, interactive: bool = False) -> Pat
 
     active_runs = active_collections(prompts_dir)
 
-    # Scan archived runs (directory-based - legacy)
-    archived_runs = []
-    if saved_dir.exists():
-        for archive_dir in saved_dir.iterdir():
-            if not archive_dir.is_dir():
-                continue
-
-            run_info = _extract_run_info(archive_dir, is_archive=True)
-            if run_info:
-                archived_runs.append(run_info)
-
-    # Scan flat archives (new format)
-    flat_archives = []
-    if saved_dir.exists():
-        flat_archives = _extract_flat_archive_infos(saved_dir, interactive=interactive)
+    archived_runs, flat_archives = archive_collections(saved_dir)
 
     # Sort by timestamp (newest first)
     archived_runs.sort(key=lambda x: x["timestamp"], reverse=True)
@@ -146,7 +149,7 @@ def _extract_run_info(run_dir: Path, is_archive: bool = False) -> dict | None:
     display_time = format_run_timestamp(timestamp)
 
     # Get image count
-    image_count = len(list(run_dir.glob(f"{prefix}_*_*.png")))
+    image_count = len(images)
 
     # Get prompt count
     prompt_count = metadata.get("count", 0)
@@ -174,6 +177,8 @@ def _extract_run_info(run_dir: Path, is_archive: bool = False) -> dict | None:
 
     return {
         "dir_name": run_dir.name,
+        "images": images,
+        "source": source_name(metadata),
         "sensitive": collection_sensitive(run_dir),
         "private_cover": bool(images and sensitive(images[0])),
         "private_text": any(run_dir.glob("*.sensitive")),
@@ -247,6 +252,8 @@ def _extract_flat_archive_infos(saved_dir: Path, interactive: bool = False) -> l
             "first_image": first_image,
             "backup_reason": backup_reason,
             "is_flat_archive": True,
+            "images": archive["images"],
+            "source": source_name(metadata),
             "private_text": any(sensitive(image) for image in archive.get("images", [])),
         })
 
@@ -600,7 +607,7 @@ def _build_index_html(
 
     <div class="grid" id="collections">
 {active_cards_joined}
-    </div>{archived_section}{flat_archive_section}
+    </div>{'<noscript>' if interactive else ''}{archived_section}{flat_archive_section}{'</noscript>' if interactive else ''}
     </div>
   </section>
 {log_panel_html}
