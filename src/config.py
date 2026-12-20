@@ -57,7 +57,7 @@ class LMStudioConfig:
     """Configuration for LM Studio connection."""
     base_url: str = "http://localhost:1234/v1"
     model: str = "thinkingmachines/inkling-2-mini"
-    timeout: float = 60.0  # seconds
+    timeout: float = 600.0  # Inkling stream inactivity, in seconds
 
     def __post_init__(self):
         if math.isnan(self.timeout) or self.timeout <= 0:
@@ -225,7 +225,7 @@ ENV_VAR_DOCS: dict[str, dict[str, str]] = {
         "type": "str",
     },
     "PROMPT_GEN_LM_STUDIO_TIMEOUT": {
-        "desc": "LM Studio request timeout in seconds",
+        "desc": "Inkling stream inactivity timeout in seconds",
         "default": str(LMStudioConfig.timeout),
         "type": "float",
     },

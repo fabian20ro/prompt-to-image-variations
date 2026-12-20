@@ -4,6 +4,7 @@ import json
 from unittest.mock import Mock
 import pytest
 
+from inkling_stream import completion
 from grammar_generator import generate_grammar
 from tracery_runner import run_tracery
 
@@ -113,19 +114,19 @@ def test_visible_literal_punctuation_survives_grammar_cleaning_and_expansion(mon
     grammar = {"origin": ['Photograph of a sign reading "L’été \\#1 \\[OPEN\\]" in a #color# frame.'],
                "color": ["red", "blue", "green", "white", "black"]}
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [1]}]}
+    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "inkling"}]}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     reply = Mock()
-    reply.json.return_value = {"output": [{"type": "message", "content": "Here is the grammar:\n" + json.dumps(grammar, ensure_ascii=False)}]}
+    reply.iter_lines.return_value = completion("Here is the grammar:\n" + json.dumps(grammar, ensure_ascii=False))
     monkeypatch.setattr("requests.post", Mock(return_value=reply))
     result, _, _ = generate_grammar('Sign reading "L’été #1 [OPEN]"', use_cache=False)
     assert all('"L’été #1 [OPEN]"' in item for item in run_tracery(result, 7))
     grammar["origin"] = ['Photograph of a sign reading "<think>idea</think> ```" in a #color# frame.']
-    reply.json.return_value = {"output": [{"type": "message", "content": json.dumps(grammar)}]}
+    reply.iter_lines.return_value = completion(json.dumps(grammar))
     result, _, _ = generate_grammar('Sign with literal markup', use_cache=False)
     assert '"<think>idea</think> ```"' in run_tracery(result, 1)[0]
     grammar["origin"] = ['Photograph of a sign reading "Batch #1 [OPEN]" in a #color# frame.']
-    reply.json.return_value = {"output": [{"type": "message", "content": json.dumps(grammar)}]}
+    reply.iter_lines.return_value = completion(json.dumps(grammar))
     result, _, _ = generate_grammar('Label reading exactly "Batch #1 [OPEN]"', use_cache=False)
     assert '"Batch #1 [OPEN]"' in run_tracery(result, 1)[0]
 
@@ -133,13 +134,13 @@ def test_visible_literal_punctuation_survives_grammar_cleaning_and_expansion(mon
 @pytest.mark.parametrize("literal", ["#1", r"\#1"])
 def test_repeated_quoted_user_text_is_escaped_only_once(monkeypatch, literal):
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [1]}]}
+    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "inkling"}]}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     reply = Mock()
-    reply.json.return_value = {"output": [{"type": "message", "content": json.dumps({
+    reply.iter_lines.return_value = completion(json.dumps({
         "origin": [f'A #color# sign reading "{literal}".'],
         "color": ["red", "blue", "green", "white", "black"],
-    })}]}
+    }))
     monkeypatch.setattr("requests.post", Mock(return_value=reply))
     grammar, _, _ = generate_grammar('The sign reads "#1" and repeats "#1".', use_cache=False)
     assert all('"#1"' in sample for sample in run_tracery(grammar, 7))
@@ -196,11 +197,11 @@ def test_cli_passes_canvas_and_server_to_inkling_and_records_provenance(monkeypa
     monkeypatch.setattr("pipeline.paths", SimpleNamespace(generated_dir=tmp_path))
     grammar = {"origin": ["Photograph of a #color# cup."], "color": ["red", "blue", "green", "white", "black"]}
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [1]}]}
+    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "inkling"}]}]}
     get = Mock(return_value=inventory)
     monkeypatch.setattr("requests.get", get)
     response = Mock()
-    response.json.return_value = {"output": [{"type": "message", "content": json.dumps(grammar)}]}
+    response.iter_lines.return_value = completion(json.dumps(grammar))
     post = Mock(return_value=response)
     monkeypatch.setattr("requests.post", post)
     args = ["--prompt", "Cup", "--count", "1", "--no-cache", "--width", "1024", "--height", "768",
@@ -211,8 +212,8 @@ def test_cli_passes_canvas_and_server_to_inkling_and_records_provenance(monkeypa
         args.append("--dry-run")
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 0, result.output
-    assert post.call_args.args[0] == "http://localhost:9999/api/v1/chat"
-    assert "TARGET CANVAS: 1024:768" in post.call_args.kwargs["json"]["input"]
+    assert post.call_args.args[0] == "http://localhost:9999/v1/completions"
+    assert "TARGET CANVAS: 1024:768" in post.call_args.kwargs["json"]["prompt"]
     if not dry_run:
         meta = json.loads((tmp_path / "run" / "image.metaprompt.json").read_text())
         assert meta["prompt_model"] == "thinkingmachines/inkling-2-mini"
@@ -322,14 +323,14 @@ def test_grammar_repairs_invalid_reply_once_and_revalidates_cache(monkeypatch, t
     monkeypatch.setattr("grammar_generator.CACHE_DIR", tmp_path)
     (tmp_path / f"{hash_prompt('Teapot')}.tracery.json").write_text('{"origin":["#missing#"]}')
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [1]}]}
+    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "inkling"}]}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     valid = {"origin": ["Photograph of a #color# teapot."], "color": ["red", "blue", "green", "white", "black"]}
     replies = []
     rejected_caption = "Long rejected caption. " * 1000
     for grammar in ({"origin": [rejected_caption]}, valid):
         response = Mock()
-        response.json.return_value = {"output": [{"type": "message", "content": json.dumps(grammar)}]}
+        response.iter_lines.return_value = completion(json.dumps(grammar))
         replies.append(response)
     post = Mock(side_effect=replies)
     monkeypatch.setattr("requests.post", post)
@@ -337,8 +338,8 @@ def test_grammar_repairs_invalid_reply_once_and_revalidates_cache(monkeypatch, t
     assert not cached
     assert run_tracery(result, 1)[0].startswith("Photograph of a ")
     assert post.call_count == 2
-    assert "Repair" in post.call_args.kwargs["json"]["input"]
-    assert rejected_caption not in post.call_args.kwargs["json"]["input"]
+    assert "Repair" in post.call_args.kwargs["json"]["prompt"]
+    assert rejected_caption not in post.call_args.kwargs["json"]["prompt"]
     assert generate_grammar("Teapot")[1]
 
 
@@ -375,7 +376,7 @@ def test_cached_grammar_is_specific_to_canvas_and_preserves_visible_quotes(monke
     inventory = Mock()
     inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}]}]}
     reply = Mock()
-    reply.json.return_value = {"output": [{"type": "message", "content": json.dumps(grammar)}]}
+    reply.iter_lines.return_value = completion(json.dumps(grammar))
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     post = Mock(return_value=reply)
     monkeypatch.setattr("requests.post", post)
@@ -385,7 +386,7 @@ def test_cached_grammar_is_specific_to_canvas_and_preserves_visible_quotes(monke
     assert '“L’été”' in run_tracery(first, 1)[0]
     assert generate_grammar("A sign", width=1024, height=768)[1]
     assert not generate_grammar("A sign", width=768, height=1024)[1]
-    assert "TARGET CANVAS: 768:1024" in post.call_args.kwargs["json"]["input"]
+    assert "TARGET CANVAS: 768:1024" in post.call_args.kwargs["json"]["prompt"]
 
 
 def test_local_qwen_render_uses_turbo_sampling_and_saves_image(monkeypatch, tmp_path, turbo_checkpoint):
@@ -454,12 +455,12 @@ def test_local_qwen_render_uses_turbo_sampling_and_saves_image(monkeypatch, tmp_
     def inventory(*args, **kwargs):
         assert all(ref() is None for ref in models), "Release image models before Inkling 2 Mini"
         response = Mock()
-        response.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [1]}]}
+        response.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "inkling"}]}]}
         return response
     monkeypatch.setattr("requests.get", inventory)
     response = Mock()
-    response.json.return_value = {"output": [{"type": "message", "content": json.dumps({
-        "origin": ["Photograph of a #color# cup."], "color": ["red", "blue", "green", "white", "black"]})}]}
+    response.iter_lines.return_value = completion(json.dumps({
+        "origin": ["Photograph of a #color# cup."], "color": ["red", "blue", "green", "white", "black"]}))
     monkeypatch.setattr("requests.post", Mock(return_value=response))
     generate_grammar("Cup", use_cache=False)
     clear_model_cache()
@@ -473,7 +474,7 @@ def test_inkling_generates_expandable_captions_without_reasoning(monkeypatch):
     inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini",
                                                "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}]}]}
     reply = Mock()
-    reply.json.return_value = {"output": [{"type": "message", "content": json.dumps(grammar)}]}
+    reply.iter_lines.return_value = completion(json.dumps(grammar))
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     post = Mock(return_value=reply)
     monkeypatch.setattr("requests.post", post)
@@ -483,7 +484,7 @@ def test_inkling_generates_expandable_captions_without_reasoning(monkeypatch):
     assert not cached
     assert all(text.startswith("Studio photograph of a ") for text in run_tracery(result, 7))
     assert post.call_args.kwargs["json"]["model"] == "thinkingmachines/inkling-2-mini"
-    assert post.call_args.kwargs["json"]["reasoning"] == "off"
+    assert post.call_args.kwargs["json"]["prompt"].endswith("<|message_model|><|content_text|>")
 
 
 @pytest.mark.parametrize("direct", [True, False])

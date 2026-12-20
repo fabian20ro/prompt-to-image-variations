@@ -4,11 +4,14 @@ import hashlib
 import json
 import logging
 import re
+import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
 
 import requests
+from filelock import FileLock
 
 from config import settings, paths
 
@@ -21,6 +24,7 @@ CACHE_DIR = paths.grammars_dir
 PROMPT_SCHEMA_VERSION = "qwen-image-2.1-turbo-caption-v1"
 LM_CONTEXT_LENGTH = 8192
 LM_LOAD_ATTEMPTS = 3
+MAX_STREAM_SECONDS = 1800
 logger = logging.getLogger(__name__)
 
 
@@ -36,23 +40,55 @@ def _api_root(base_url: str) -> str:
     return root.rstrip("/")
 
 
-def ensure_lm_model_loaded(base_url: str, timeout: float = 180.0) -> None:
+def ensure_lm_model_loaded(base_url: str, timeout: float = 180.0) -> str:
     """Synchronously load the configured local prompt model."""
     from image_generator import clear_model_cache
     from image_enhancer import clear_enhancer_cache
     clear_model_cache()
     clear_enhancer_cache()
     root = _api_root(base_url)
+    # CLI and queue workers can otherwise both observe an empty inventory.
+    with FileLock(Path(tempfile.gettempdir()) / "prompt-gen-inkling-load.lock", timeout=timeout):
+        return _ensure_loaded(root, timeout)
+
+
+def _instances(root: str, timeout: float) -> list:
     response = requests.get(f"{root}/api/v1/models", timeout=timeout)
     response.raise_for_status()
     models = response.json().get("models", [])
     model = next((item for item in models if item.get("key") == settings.lm_studio.model), None)
     if model is None:
         raise ValueError(f"LM Studio model is not installed: {settings.lm_studio.model}")
-    if model.get("loaded_instances"):
-        return
+    instances = model.get("loaded_instances")
+    if not isinstance(instances, list) or len(instances) > 1 or any(
+        not isinstance(item, dict) or not item.get("id") for item in instances
+    ):
+        raise ValueError("Ambiguous Inkling instances; check LM Studio before retrying")
+    return instances
 
+
+def _context(instance: dict) -> int | None:
+    config = instance.get("config")
+    length = config.get("context_length") if isinstance(config, dict) else None
+    return length if type(length) is int and length > 0 else None
+
+
+def _ensure_loaded(root: str, timeout: float) -> str:
+    uncertain = None
     for attempt in range(LM_LOAD_ATTEMPTS):
+        instances = _instances(root, timeout)
+        if instances:
+            if _context(instances[0]) in (None, LM_CONTEXT_LENGTH):
+                return instances[0]["id"]
+            if not attempt:
+                response = requests.post(f"{root}/api/v1/models/unload",
+                                         json={"instance_id": instances[0]["id"]}, timeout=timeout)
+                response.raise_for_status()
+            time.sleep(2.0)
+            continue
+        if uncertain:
+            time.sleep(2.0)
+            continue
         try:
             response = requests.post(
                 f"{root}/api/v1/models/load",
@@ -60,17 +96,22 @@ def ensure_lm_model_loaded(base_url: str, timeout: float = 180.0) -> None:
                 timeout=timeout,
             )
             response.raise_for_status()
-            if response.json().get("status") == "loaded":
-                return
+            result = response.json()
+            if result.get("status") == "loaded":
+                return result.get("instance_id") or settings.lm_studio.model
+            uncertain = ValueError("LM Studio did not confirm the Inkling load")
         except requests.RequestException as exc:
             status = exc.response.status_code if exc.response is not None else None
-            transient = isinstance(exc, (requests.ConnectionError, requests.Timeout)) or status in (408, 409, 429, 500, 502, 503, 504)
-            if not transient:
+            if isinstance(exc, (requests.ConnectionError, requests.Timeout)) or status in (408, 500, 502, 503, 504):
+                uncertain = exc
+            elif status not in (409, 429):
                 raise
             if attempt == LM_LOAD_ATTEMPTS - 1:
                 raise
         if attempt < LM_LOAD_ATTEMPTS - 1:
             time.sleep(2.0)
+    if uncertain:
+        raise uncertain
     raise ValueError(f"LM Studio did not load model: {settings.lm_studio.model}")
 
 
@@ -196,6 +237,69 @@ def get_cached_metadata(prompt_hash: str) -> dict | None:
     return None
 
 
+def _completion_text(data: bytes) -> str:
+    invalid = "Inkling returned an invalid completion event"
+    try:
+        event = json.loads(data)
+    except ValueError:
+        raise ValueError(invalid) from None
+    if not isinstance(event, dict):
+        raise ValueError(invalid)
+    if "error" in event:
+        raise ValueError("Inkling server error during completion")
+    choices = event.get("choices")
+    if choices == [] and "usage" in event:
+        return ""
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        raise ValueError(invalid)
+    choice = choices[0]
+    if choice.get("finish_reason") == "length":
+        raise ValueError("Inkling reached the token limit")
+    if choice.get("finish_reason") == "stop" and "text" not in choice:
+        return ""
+    if not isinstance(choice.get("text"), str) or choice.get("finish_reason") not in (None, "stop"):
+        raise ValueError(invalid)
+    return choice["text"]
+
+
+def _stream_completion(root: str, instance: str, prompt: str, temperature: float) -> str:
+    payload = {
+        "model": instance, "prompt": prompt,
+        "temperature": temperature, "max_tokens": 4096, "stream": True,
+        "stop": ["<|end_message|>", "<|content_model_end_sampling|>"],
+    }
+    idle = settings.lm_studio.timeout
+    started = last_text = time.monotonic()
+    response = requests.post(f"{root}/v1/completions", json=payload, stream=True, timeout=(10, idle))
+    try:
+        response.raise_for_status()
+        parts = []
+        for line in response.iter_lines():
+            now = time.monotonic()
+            if now - started >= MAX_STREAM_SECONDS:
+                raise TimeoutError(f"Inkling stream exceeded {MAX_STREAM_SECONDS}s")
+            if now - last_text >= idle:
+                raise TimeoutError(f"No Inkling text for {idle:g}s")
+            if line.startswith(b"event:") and line[6:].strip() == b"error":
+                raise ValueError("Inkling server error during completion")
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                print(f"Inkling: stream complete ({len(parts)} text fragments)", file=sys.stderr, flush=True)
+                return "".join(parts).strip()
+            text = _completion_text(data)
+            if text.strip():
+                last_text = now
+            if text:
+                parts.append(text)
+                if len(parts) % 100 == 0:
+                    print(f"Inkling: received {len(parts)} text fragments", file=sys.stderr, flush=True)
+        raise ValueError("Inkling stream interrupted before [DONE]")
+    finally:
+        response.close()
+
+
 def generate_grammar(
     user_prompt: str,
     base_url: str = LM_STUDIO_BASE_URL,
@@ -238,24 +342,16 @@ def generate_grammar(
 
     system_prompt = get_system_prompt()
     api_root = _api_root(base_url)
-    ensure_lm_model_loaded(base_url)
-    request = {
-            "model": settings.lm_studio.model,
-            "input": f"TARGET CANVAS: {width}:{height}\n{user_prompt}",
-            "system_prompt": system_prompt,
-            "temperature": temperature,
-            "max_output_tokens": 4096,
-            "reasoning": "off",
-            "store": False,
-    }
+    instance = ensure_lm_model_loaded(base_url)
+    brief = f"TARGET CANVAS: {width}:{height}\n{user_prompt}"
     for attempt in range(2):
-        response = requests.post(f"{api_root}/api/v1/chat", json=request, timeout=180.0)
-        response.raise_for_status()
-        output = response.json().get("output", [])
-        raw_response = "\n".join(
-            item["content"] for item in output
-            if item.get("type") == "message" and isinstance(item.get("content"), str)
-        ).strip()
+        prompt = (
+            f"<|message_system|><|content_text|>{system_prompt}<|end_message|>"
+            "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|>"
+            f"<|message_user|><|content_text|>{brief}<|end_message|>"
+            "<|message_model|><|content_text|>"
+        )
+        raw_response = _stream_completion(api_root, instance, prompt, temperature)
         grammar = clean_grammar_output(raw_response)
         try:
             parsed = json.loads(grammar)
@@ -285,12 +381,12 @@ def generate_grammar(
         except ValueError as exc:
             if attempt:
                 raise ValueError(f"Invalid grammar after one repair: {exc}") from exc
-            logger.warning("Repairing rejected grammar: %.500s", str(exc))
-            request = {**request, "input": (
+            logger.warning("Repairing rejected Inkling grammar")
+            brief = (
                 f"TARGET CANVAS: {width}:{height}\n{user_prompt}\n"
                 f"Repair the previous attempt by generating a new grammar. Validation error: {str(exc)[:500]}\n"
                 "Return only corrected JSON, preserving the user's constraints."
-            )}
+            )
 
     # Cache the result
     if use_cache:

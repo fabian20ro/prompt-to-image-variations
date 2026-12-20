@@ -62,7 +62,11 @@ Grammar inference and image inference do not coexist in unified memory. Immediat
 lms unload --all
 ```
 
-Image generation fails closed if the CLI is missing, times out, or cannot unload the models. Qwen-Image is released before SeedVR2; image models are released before Inkling 2 Mini. Before an uncached grammar request, the application checks LM Studio's native model inventory and synchronously reloads Inkling 2 Mini by its exact model ID with an 8192-token context. Transient load failures have at most three attempts; invalid configuration is not retried.
+Image generation fails closed if the CLI is missing, times out, or cannot unload the models. Qwen-Image is released before SeedVR2; image models are released before Inkling 2 Mini.
+
+On a grammar cache miss, local workers serialize the LM Studio inventory check and load. A single Inkling instance is reused if its context is 8192 tokens or unknown. A confirmed mismatch triggers a targeted unload before loading at 8192. Multiple instances stop generation: check `lms ps` and leave one. After a load timeout the app checks inventory again without resending the load in that request.
+
+Inkling uses streaming text completions with thinking effort 0. Generation Logs report fragment counts, not generated text. `PROMPT_GEN_LM_STUDIO_TIMEOUT` defaults to 600 seconds without useful text. Incoming lines also trigger a 30-minute check per attempt. A completed but invalid grammar gets one repair; interrupted streams and token-limit failures are never cached.
 
 Within a batch, Qwen-Image weights stay loaded but only the current prompt's embeddings are retained. Failed inference/image saves clear those embeddings. Other LM Studio clients can still reload Inkling 2 Mini during image work: unloading is not an exclusive memory reservation.
 
@@ -115,6 +119,8 @@ Resume from existing artifacts:
 uv run python src/cli.py --from-grammar generated/grammars/example.tracery.json --count 50
 uv run python src/cli.py --from-prompts generated/prompts/run-id --generate-images --resume
 ```
+
+`--from-prompts` bypasses Inkling and processes numbered prompts in numeric order. Add `--resume` to skip existing images without shifting their indices.
 
 Important options:
 

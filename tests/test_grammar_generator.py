@@ -1,4 +1,5 @@
 import unittest
+from inkling_stream import completion
 import json
 import sys
 from pathlib import Path
@@ -210,7 +211,7 @@ class TestGrammarTools(unittest.TestCase):
     @patch("grammar_generator.get_system_prompt", return_value="Qwen-Image instructions")
     @patch("grammar_generator.requests.get")
     @patch("grammar_generator.requests.post")
-    def test_generate_grammar_uses_native_chat_without_reasoning(
+    def test_generate_grammar_starts_inkling_in_text_mode(
         self, mock_post, mock_get, _mock_prompt
     ):
         mock_get.return_value.json.return_value = {
@@ -225,9 +226,7 @@ class TestGrammarTools(unittest.TestCase):
             '{"origin":["A #subject#."],'
             '"subject":["red cat","blue cat","green cat","black cat","white cat"]}'
         )
-        mock_post.return_value.json.return_value = {
-            "output": [{"type": "message", "content": grammar_json}]
-        }
+        mock_post.return_value.iter_lines.return_value = completion(grammar_json[:12], grammar_json[12:])
 
         grammar, was_cached, raw = generate_grammar(
             "a cat",
@@ -238,19 +237,18 @@ class TestGrammarTools(unittest.TestCase):
         assert json.loads(grammar) == json.loads(grammar_json)
         assert raw == grammar_json
         assert was_cached is False
-        mock_post.assert_called_once_with(
-            "http://localhost:1234/api/v1/chat",
-            json={
-                "model": "thinkingmachines/inkling-2-mini",
-                "input": "TARGET CANVAS: 864:1152\na cat",
-                "system_prompt": "Qwen-Image instructions",
-                "temperature": 0.7,
-                "max_output_tokens": 4096,
-                "reasoning": "off",
-                "store": False,
-            },
-            timeout=180.0,
-        )
+        mock_post.assert_called_once()
+        assert mock_post.call_args.args[0] == "http://localhost:1234/v1/completions"
+        request = mock_post.call_args.kwargs
+        payload = request["json"]
+        assert request["stream"] is payload["stream"] is True
+        assert request["timeout"] == (10, 600)
+        assert payload["max_tokens"] == 4096 and payload["temperature"] == 0.7
+        assert "Qwen-Image instructions" in payload["prompt"]
+        assert "Thinking effort level: 0<|end_message|>" in payload["prompt"]
+        assert "TARGET CANVAS: 864:1152\na cat" in payload["prompt"]
+        assert payload["prompt"].endswith("<|message_model|><|content_text|>")
+        mock_post.return_value.close.assert_called_once()
         mock_get.assert_called_once_with("http://localhost:1234/api/v1/models", timeout=180.0)
         mock_get.return_value.raise_for_status.assert_called_once_with()
         mock_post.return_value.raise_for_status.assert_called_once_with()
@@ -340,9 +338,7 @@ class TestGrammarTools(unittest.TestCase):
                 }
             ]
         }
-        mock_post.return_value.json.return_value = {
-            "output": [{"type": "message", "content": "I can't produce a grammar."}]
-        }
+        mock_post.return_value.iter_lines.return_value = completion("I can't produce a grammar.")
 
         with self.assertRaisesRegex(ValueError, "Invalid grammar after one repair"):
             generate_grammar(
@@ -374,14 +370,9 @@ class TestGrammarTools(unittest.TestCase):
                 }
             ]
         }
-        mock_post.return_value.json.return_value = {
-            "output": [
-                {
-                    "type": "message",
-                    "content": '{"kolors": ["red", "blue", "green", "yellow", "black"]}',
-                }
-            ]
-        }
+        mock_post.return_value.iter_lines.return_value = completion(
+            '{"kolors": ["red", "blue", "green", "yellow", "black"]}'
+        )
 
         with self.assertRaisesRegex(ValueError, '"origin" rule'):
             generate_grammar(

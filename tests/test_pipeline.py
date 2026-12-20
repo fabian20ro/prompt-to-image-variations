@@ -53,6 +53,28 @@ class TestPipelineExecutorInit:
         executor.on_image_ready("run_id", "filename")  # Should not raise
 
 
+def test_resume_preserves_numeric_prompt_indices(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("pipeline.paths", SimpleNamespace(generated_dir=tmp_path))
+    run = create_run_files(tmp_path / "run", prefix="art_test", num_prompts=12, metadata={
+        "prefix": "art_test", "model": "qwen-image-2.1-turbo", "count": 12, "user_prompt": "Tea",
+    })
+    existing = run / "art_test_2_0.png"
+    existing.write_bytes(b"existing")
+
+    def fake_render(output_path, **kwargs):
+        output_path.touch()
+
+    with patch("pipeline.generate_image", side_effect=fake_render) as render:
+        result = PipelineExecutor().run_from_prompts(run, resume=True)
+    assert result.success, result.error
+    assert existing.read_bytes() == b"existing"
+    assert [(c.kwargs["output_path"].name, c.kwargs["prompt"]) for c in render.call_args_list] == [
+        (f"art_test_{i}_0.png", f"Prompt {i}") for i in range(12) if i != 2
+    ]
+
+
 class TestRunFullPipeline:
     """Tests for run_full_pipeline method."""
 
