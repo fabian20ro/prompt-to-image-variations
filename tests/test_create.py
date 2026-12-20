@@ -330,13 +330,16 @@ def test_gallery_keeps_prompt_numbers_for_large_batches(studio):
     assert gallery.index("Caption 2!") < gallery.index("Caption 10!")
 
 
-def test_variations_render_fails_before_inkling_if_checkpoint_missing(studio, monkeypatch):
+@pytest.mark.parametrize("incomplete", [False, True])
+def test_variations_render_fails_before_inkling_if_checkpoint_invalid(studio, monkeypatch, incomplete):
     from dataclasses import replace
     from config import settings
     from pipeline import PipelineExecutor
 
     _, _, paths = studio
     missing = paths.generated_dir / "missing"
+    if incomplete:
+        missing.mkdir()
     monkeypatch.setattr(settings, "image_generation", replace(settings.image_generation, model_path=missing))
     def unexpected_request(*args, **kwargs):
         pytest.fail("Contacted LM Studio before validating the image model")

@@ -1,4 +1,5 @@
 import pytest
+from inkling_stream import completion
 import json
 from pathlib import Path
 import src.grammar_generator as grammar_gen
@@ -882,9 +883,7 @@ def test_generate_grammar_empty_cache_entry_is_miss_not_hit(tmp_path, monkeypatc
     fake_raw = '```json\n' + regenerated_grammar + '\n```'
     with patch("src.grammar_generator.requests.post") as mock_post:
         mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "output": [{"type": "message", "content": fake_raw}]
-        }
+        mock_response.iter_lines.return_value = completion(fake_raw)
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
         with patch("src.grammar_generator.ensure_lm_model_loaded"):
@@ -1041,9 +1040,7 @@ def test_generate_grammar_skips_cache_when_use_cache_false(tmp_path, monkeypatch
 
     with patch("src.grammar_generator.requests.post") as mock_post:
         mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "output": [{"type": "message", "content": fake_raw}]
-        }
+        mock_response.iter_lines.return_value = completion(fake_raw)
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
         with patch("src.grammar_generator.ensure_lm_model_loaded"):
@@ -1078,9 +1075,7 @@ def test_generate_grammar_passes_temperature_to_lm_studio(tmp_path, monkeypatch)
 
     with patch("src.grammar_generator.requests.post") as mock_post:
         mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "output": [{"type": "message", "content": fake_raw}]
-        }
+        mock_response.iter_lines.return_value = completion(fake_raw)
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
@@ -1117,9 +1112,7 @@ def test_generate_grammar_cache_miss_happy_path(tmp_path, monkeypatch):
 
     with patch("src.grammar_generator.requests.post") as mock_post:
         mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "output": [{"type": "message", "content": raw_response}]
-        }
+        mock_response.iter_lines.return_value = completion(raw_response)
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
@@ -1176,9 +1169,7 @@ def test_generate_grammar_cache_miss_invalid_json_raises(tmp_path, monkeypatch):
     with patch("src.grammar_generator.requests.post") as mock_post:
         bad_response = "Here's my thought\n{incomplete json"
         mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "output": [{"type": "message", "content": bad_response}]
-        }
+        mock_response.iter_lines.return_value = completion(bad_response)
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
@@ -1211,9 +1202,7 @@ def test_generate_grammar_valid_json_invalid_structure_raises(tmp_path, monkeypa
 
     with patch("src.grammar_generator.requests.post") as mock_post:
         mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "output": [{"type": "message", "content": fake_raw}]
-        }
+        mock_response.iter_lines.return_value = completion(fake_raw)
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
@@ -1256,9 +1245,7 @@ def test_generate_grammar_forces_regeneration_when_use_cache_false(tmp_path, mon
 
     with patch("src.grammar_generator.requests.post") as mock_post:
         mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "output": [{"type": "message", "content": fresh_raw}]
-        }
+        mock_response.iter_lines.return_value = completion(fresh_raw)
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
@@ -1330,16 +1317,7 @@ def test_cache_grammar_overwrite_resets_created_at(tmp_path, monkeypatch):
 
 
 def test_generate_grammar_raises_on_empty_output(tmp_path, monkeypatch):
-    """generate_grammar must raise ValueError when LM Studio returns no message content.
-
-    If the LLM responds with a valid HTTP response but the output array contains
-    no "message" type items (e.g., only tool calls or empty entries), the function
-    should surface this clearly rather than silently caching an empty grammar string.
-
-    This guards against a regression where `generate_grammar` would attempt to
-    call `.strip()` on an empty joined string and then try to parse it as JSON,
-    producing a confusing error deep in `json.loads`.
-    """
+    """A completed but empty response gets one repair, never a cache entry."""
     mock_cache_dir = tmp_path / "grammars"
     mock_cache_dir.mkdir()
     monkeypatch.setattr("src.grammar_generator.CACHE_DIR", mock_cache_dir)
@@ -1347,15 +1325,9 @@ def test_generate_grammar_raises_on_empty_output(tmp_path, monkeypatch):
     user_prompt = "empty_output_test"
     prompt_hash = hash_prompt(user_prompt)
 
-    # LLM returns valid HTTP + JSON but output has no message items
     with patch("src.grammar_generator.requests.post") as mock_post:
         mock_response = MagicMock()
-        mock_response.json.return_value = {
-            "output": [
-                {"type": "tool_call", "content": ""},
-                {"type": "text", "content": "Just thinking..."},
-            ]
-        }
+        mock_response.iter_lines.return_value = completion()
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
@@ -1470,13 +1442,7 @@ def test_generate_grammar_no_http_call_when_empty(tmp_path, monkeypatch):
 
 
 def test_generate_grammar_propagates_non_json_response(tmp_path, monkeypatch):
-    """generate_grammar must raise when LM Studio returns malformed JSON in output.
-
-    If the HTTP response itself is not valid JSON (e.g., server error HTML), json.loads
-    inside requests will fail. This test patches requests.post to return a non-JSON
-    body and verifies that the ValueError from generate_grammar surfaces the parsing
-    failure clearly rather than crashing with an unhelpful TypeError or AttributeError.
-    """
+    """An HTML error page is not a completed stream."""
     mock_cache_dir = tmp_path / "grammars"
     mock_cache_dir.mkdir()
     monkeypatch.setattr("src.grammar_generator.CACHE_DIR", mock_cache_dir)
@@ -1487,16 +1453,13 @@ def test_generate_grammar_propagates_non_json_response(tmp_path, monkeypatch):
     with patch("src.grammar_generator.requests.post") as mock_post:
         # Simulate LM Studio returning HTML error page instead of JSON
         mock_response = MagicMock()
-        mock_response.json.side_effect = Exception("Invalid JSON")
+        mock_response.iter_lines.return_value = [b"<html>Error</html>"]
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
         with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            # The json.loads call inside requests will raise — this should propagate
-            try:
+            with pytest.raises(ValueError, match="interrupted"):
                 generate_grammar(user_prompt=user_prompt, use_cache=True)
-            except Exception as e:
-                pass  # We just verify no cache files were written
 
     # No cache files should be left behind for a failed generation
     assert not (mock_cache_dir / f"{prompt_hash}.tracery.json").exists()

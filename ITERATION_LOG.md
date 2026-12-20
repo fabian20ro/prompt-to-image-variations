@@ -599,3 +599,7 @@ TDD via Images/Collections HTTP and isolated Chrome desktop/mobile. Verified cur
 ### [2026-12-20] Gallery selection and bulk actions PR3
 
 TDD via public bulk endpoints and isolated desktop/mobile Chrome. Covered image versions, partial failures and retries, read-only archives, collection inheritance, keyboard and range selection, filter changes and page-boundary arrivals. Full suite: 1298 passed, 2 warnings including 65 browser tests. Ruff passed. No live queue or model loads.
+
+### [2026-12-20] Inkling reliability
+
+Selectively integrated the Inkling stash via public-boundary TDD. Serialized inventory/load, guarded ambiguous responses and context changes, switched to text streaming with progress, and rejected incomplete streams before repair/cache. Added checkpoint and numeric resume regressions. First combined run exposed eight old cache fixtures; migrated them to SSE. Verified 1256 non-browser tests after fixes and 65 isolated Chrome tests in the combined run; Ruff passed. No model loads or live queue. Native template still needs hardware verification.
