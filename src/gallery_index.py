@@ -7,6 +7,7 @@ from pathlib import Path
 
 from utils import scan_flat_archives, get_flat_archive_metadata, format_run_timestamp
 from html_components import (
+    STUDIO_FAVICON,
     LogPanel,
     QueueStatusBar,
     Buttons,
@@ -564,6 +565,7 @@ def _build_index_html(
     return f'''<!DOCTYPE html>
 <html>
 <head>
+  {STUDIO_FAVICON}
   <title>Image Prompt Generator - Gallery Index</title>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">

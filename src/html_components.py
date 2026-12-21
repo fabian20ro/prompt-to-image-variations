@@ -5,6 +5,19 @@ to improve maintainability and reduce code duplication.
 """
 
 
+from urllib.parse import quote
+
+# Keep the Studio mark self-contained for offline galleries and nested archive URLs.
+_STUDIO_MARK = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <rect width="16" height="16" rx="4" fill="#101416"/>
+  <path fill="#91e7c4" fill-rule="evenodd"
+        d="M8 1 15 8 8 15 1 8Z M8 4 12 8 8 12 4 8Z M8 6 10 8 8 10 6 8Z"/>
+</svg>"""
+STUDIO_FAVICON = (
+    f'<link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,{quote(_STUDIO_MARK)}">'
+)
+
+
 class LogPanel:
     """Log panel component for displaying generation logs."""
 
