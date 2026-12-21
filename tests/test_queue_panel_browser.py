@@ -187,6 +187,18 @@ def browser_page(request):
 
 
 @pytest.mark.parametrize("path", ["/index", "/gallery/test-run"])
+def test_studio_favicon_decodes_in_browser(queue_site, browser_page, path):
+    url, _ = queue_site
+    browser_page.goto(url + path)
+    icon = browser_page.locator('head link[rel="icon"]')
+    icon.evaluate("""async link => {
+        const image = new Image(16, 16);
+        image.src = link.href;
+        await image.decode();
+    }""")
+
+
+@pytest.mark.parametrize("path", ["/index", "/gallery/test-run"])
 def test_empty_queue_is_discoverable_and_keyboard_expandable(queue_site, browser_page, path):
     url, _ = queue_site
     page = browser_page
