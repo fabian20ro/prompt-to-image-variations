@@ -10,6 +10,7 @@ from filelock import FileLock
 from grammar_history import load_grammar_history
 from html_components import (
     STUDIO_FAVICON,
+    STUDIO_PWA,
     LogPanel,
     QueueStatusBar,
     Buttons,
@@ -927,6 +928,7 @@ def _build_gallery_html(
 <html>
 <head>
   {STUDIO_FAVICON}
+  {STUDIO_PWA if interactive else ""}
   <title>Gallery: {prefix}</title>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">

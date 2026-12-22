@@ -148,7 +148,11 @@ Model architecture, quantization, inference steps, and guidance are deliberately
 uv run python src/cli.py --serve
 ```
 
-Open `http://localhost:8000`. **Create** starts in Direct mode:
+Open `http://localhost:8000`. To install **Studio** in its own window, use Chrome's install option on `/index`, or **Share → Add to Home Screen** in Safari on iPhone. Use a normal browser window, not private browsing. On another device, including over Tailscale, use an HTTPS address for the app; a plain HTTP network IP does not provide the [required secure context](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable#https_localhost_or_loopback_are_required).
+
+Studio still needs the Mac server for generation and browsing. Once activated, the service worker offers **Retry** when a page cannot connect. It never caches prompts, images or galleries, and never queues or retries generation requests.
+
+**Create** starts in Direct mode:
 
 - **Direct** sends the exact prompt to Qwen Turbo. Choose 1–100 images, a ratio and optionally a starting seed. The worker saves one prompt and a separate image and seed record for each result. It never loads Inkling or expands a grammar. The existing `lms unload --all` memory handoff still runs before rendering.
 - **Variations** uses Inkling and Tracery. Review the prompts in a gallery first (default), or check **Generate images automatically**. The submit button shows the total number of images.

@@ -556,6 +556,44 @@ def test_deleted_gallery_completion_never_links_to_missing_gallery(queue_site, b
     expect(panel).to_contain_text("Queue · Empty")
 
 
+def test_studio_installable(queue_site, tmp_path):
+    url, _ = queue_site
+    # Chrome refuses installation in the default incognito test context.
+    with sync_playwright() as p:
+        context = p.chromium.launch_persistent_context(
+            tmp_path / "profile", channel=os.environ.get("PLAYWRIGHT_CHANNEL") or None,
+        )
+        try:
+            page = context.new_page()
+            page.goto(url + "/index")
+            page.wait_for_function("navigator.serviceWorker.ready.then(() => true)", timeout=5000)
+            session = context.new_cdp_session(page)
+            assert not session.send("Page.getInstallabilityErrors")["installabilityErrors"]
+        finally:
+            context.close()
+
+
+def test_studio_offline_recovery(queue_site, browser_page):
+    url, queue = queue_site
+    page = browser_page
+    page.goto(url + "/index")
+    page.wait_for_function("navigator.serviceWorker.ready.then(() => true)", timeout=5000)
+    page.reload()
+    assert page.evaluate("!!navigator.serviceWorker.controller")
+    page.locator("#prompt").fill("Private draft")
+    page.context.set_offline(True)
+    try:
+        page.reload()
+        expect(page.get_by_text("Studio unavailable")).to_be_visible(timeout=3000)
+        assert "Private draft" not in page.content()
+        assert page.evaluate("caches.keys()") == []
+    finally:
+        page.context.set_offline(False)
+    page.get_by_text("Retry").click()
+    expect(page.locator("#prompt")).to_have_value("Private draft")
+    assert not queue.get_state().pending
+
+
 @pytest.mark.parametrize("browser_page", [{}, {"viewport": {"width": 390, "height": 844}}], indirect=True)
 def test_studio_ratio_resolution(queue_site, browser_page):
     url, _ = queue_site
