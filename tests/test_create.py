@@ -331,7 +331,7 @@ def test_gallery_keeps_prompt_numbers_for_large_batches(studio):
 
 
 @pytest.mark.parametrize("incomplete", [False, True])
-def test_variations_render_fails_before_inkling_if_checkpoint_invalid(studio, monkeypatch, incomplete):
+def test_variations_render_fails_before_muse_if_checkpoint_invalid(studio, monkeypatch, incomplete):
     from dataclasses import replace
     from config import settings
     from pipeline import PipelineExecutor

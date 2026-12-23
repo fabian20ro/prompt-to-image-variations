@@ -7,7 +7,7 @@ import requests
 from grammar_generator import ensure_lm_model_loaded, generate_grammar
 
 BASE = "http://localhost:1234/v1"
-MODEL = "thinkingmachines/inkling-2-mini"
+MODEL = "meta/muse-glimmer-1.5"
 READY = {"id": MODEL, "config": {"context_length": 8192}}
 
 
@@ -104,11 +104,12 @@ def test_ambiguous_instances_stop_without_loading_or_unloading(lm, instances):
     ([b'data: {"error":{"message":"secret brief"}}'], "server error"),
     ([b'event: error', b'data: {}'], "server error"),
     ([b'data: broken'], "invalid"),
-    ([b'data: {"choices":[{"text":null}]}'], "invalid"),
-    ([b'data: {"choices":[{"finish_reason":"length"}]}'], "token limit"),
+    ([b'data: {"type":"message.delta","content":null}'], "invalid"),
+    ([b'data: {"type":"chat.end","result":{"output":[{"type":"reasoning","content":"secret brief"}],"stats":{"total_output_tokens":30}}}'], "without a message"),
+    ([b'data: {"type":"chat.end","result":{"stats":{"total_output_tokens":4096},"output":[]}}'], "token limit"),
 ])
 def test_bad_stream_never_repairs_or_caches_partial_grammar(lm, tmp_path, tail, reason):
-    from inkling_stream import completion
+    from muse_stream import completion
     _, post = lm
     text = '{"origin":["#a#"],"a":["A","B","C","D","E"]}'
     post.return_value.iter_lines.return_value = completion(text)[:-1] + tail
@@ -122,8 +123,9 @@ def test_bad_stream_never_repairs_or_caches_partial_grammar(lm, tmp_path, tail, 
 
 @pytest.mark.parametrize("line,step,reason", [
     (b": heartbeat", 301, "600"),
-    (b'data: {"choices":[{"text":"  "}]}', 301, "600"),
-    (b'data: {"choices":[{"text":"x"}]}', 400, "1800"),
+    (b'data: {"type":"reasoning.delta","content":"thinking"}', 301, "600"),
+    (b'data: {"type":"message.delta","content":"  "}', 301, "600"),
+    (b'data: {"type":"message.delta","content":"x"}', 400, "1800"),
 ])
 def test_keepalives_and_endless_text_are_bounded(lm, monkeypatch, line, step, reason):
     _, post = lm
@@ -143,20 +145,39 @@ def test_keepalives_and_endless_text_are_bounded(lm, monkeypatch, line, step, re
     post.return_value.close.assert_called_once()
 
 
+def test_only_final_muse_message_reaches_raw_cache(lm, tmp_path):
+    from muse_stream import completion
+
+    _, post = lm
+    grammar = '{"origin":["#a#"],"a":["A","B","C","D","E"]}'
+    stream = completion(grammar)
+    end = json.loads(stream[-1].removeprefix(b"data: "))
+    end["result"]["output"].insert(1, {"type": "message", "content": "intermediate commentary"})
+    stream[-1] = b"data: " + json.dumps(end).encode()
+    post.return_value.iter_lines.return_value = stream
+    _, cached, raw = generate_grammar("Tea")
+    assert not cached and raw == grammar
+    _, cached, raw = generate_grammar("Tea")
+    assert cached and raw == grammar
+    post.assert_called_once()
+    for path in tmp_path.glob("*.txt"):
+        assert path.read_text() == grammar
+
+
 def test_completion_targets_loaded_instance_instead_of_triggering_auto_load(lm):
-    from inkling_stream import completion
+    from muse_stream import completion
     get, post = lm
-    get.return_value = inventory(READY | {"id": "inkling-session-2"})
+    get.return_value = inventory(READY | {"id": "muse-session-2"})
     post.return_value.iter_lines.return_value = completion('{"origin":["#a#"],"a":["A","B","C","D","E"]}')
     generate_grammar("Tea", use_cache=False)
     post.assert_called_once()
-    assert post.call_args.kwargs["json"]["model"] == "inkling-session-2"
+    assert post.call_args.kwargs["json"]["model"] == "muse-session-2"
 
 
 def test_isolated_worker_reports_progress_without_prompt(lm, tmp_path, monkeypatch, capsys):
     from types import SimpleNamespace
     from server import worker_subprocess as worker
-    from inkling_stream import completion
+    from muse_stream import completion
 
     paths = SimpleNamespace(generated_dir=tmp_path, prompts_dir=tmp_path / "prompts")
     monkeypatch.setattr(worker, "paths", paths)
@@ -170,7 +191,7 @@ def test_isolated_worker_reports_progress_without_prompt(lm, tmp_path, monkeypat
         worker.close_log_file()
     output = capsys.readouterr()
     assert json.loads(output.out.splitlines()[-1])["success"]
-    assert "Inkling: received 100 text fragments" in output.err
+    assert "Muse: received 100 text fragments" in output.err
     assert "private" not in output.err
 
 

@@ -1,5 +1,5 @@
 import unittest
-from inkling_stream import completion
+from muse_stream import completion
 import json
 import sys
 from pathlib import Path
@@ -211,14 +211,14 @@ class TestGrammarTools(unittest.TestCase):
     @patch("grammar_generator.get_system_prompt", return_value="Qwen-Image instructions")
     @patch("grammar_generator.requests.get")
     @patch("grammar_generator.requests.post")
-    def test_generate_grammar_starts_inkling_in_text_mode(
+    def test_generate_grammar_uses_muse_native_chat(
         self, mock_post, mock_get, _mock_prompt
     ):
         mock_get.return_value.json.return_value = {
             "models": [
                 {
-                    "key": "thinkingmachines/inkling-2-mini",
-                    "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}],
+                    "key": "meta/muse-glimmer-1.5",
+                    "loaded_instances": [{"id": "meta/muse-glimmer-1.5"}],
                 }
             ]
         }
@@ -238,16 +238,16 @@ class TestGrammarTools(unittest.TestCase):
         assert raw == grammar_json
         assert was_cached is False
         mock_post.assert_called_once()
-        assert mock_post.call_args.args[0] == "http://localhost:1234/v1/completions"
+        assert mock_post.call_args.args[0] == "http://localhost:1234/api/v1/chat"
         request = mock_post.call_args.kwargs
         payload = request["json"]
         assert request["stream"] is payload["stream"] is True
         assert request["timeout"] == (10, 600)
-        assert payload["max_tokens"] == 4096 and payload["temperature"] == 0.7
-        assert "Qwen-Image instructions" in payload["prompt"]
-        assert "Thinking effort level: 0<|end_message|>" in payload["prompt"]
-        assert "TARGET CANVAS: 864:1152\na cat" in payload["prompt"]
-        assert payload["prompt"].endswith("<|message_model|><|content_text|>")
+        assert payload["max_output_tokens"] == 4096 and payload["temperature"] == 0.7
+        assert payload["system_prompt"] == "Qwen-Image instructions"
+        assert payload["reasoning"] == "low"
+        assert payload["input"] == "TARGET CANVAS: 864:1152\na cat"
+        assert payload["store"] is False
         mock_post.return_value.close.assert_called_once()
         mock_get.assert_called_once_with("http://localhost:1234/api/v1/models", timeout=180.0)
         mock_get.return_value.raise_for_status.assert_called_once_with()
@@ -258,7 +258,7 @@ class TestGrammarTools(unittest.TestCase):
     def test_ensure_lm_model_loaded_waits_for_native_load(self, mock_post, mock_get):
         mock_get.return_value.json.return_value = {
             "models": [
-                {"key": "thinkingmachines/inkling-2-mini", "loaded_instances": []}
+                {"key": "meta/muse-glimmer-1.5", "loaded_instances": []}
             ]
         }
         mock_post.return_value.json.return_value = {"status": "loaded"}
@@ -267,7 +267,7 @@ class TestGrammarTools(unittest.TestCase):
 
         mock_post.assert_called_once_with(
             "http://localhost:1234/api/v1/models/load",
-            json={"model": "thinkingmachines/inkling-2-mini", "context_length": 8192},
+            json={"model": "meta/muse-glimmer-1.5", "context_length": 8192},
             timeout=180.0,
         )
         mock_post.return_value.raise_for_status.assert_called_once_with()
@@ -282,7 +282,7 @@ class TestGrammarTools(unittest.TestCase):
 
         mock_get.return_value.json.return_value = {
             "models": [
-                {"key": "thinkingmachines/inkling-2-mini", "loaded_instances": []}
+                {"key": "meta/muse-glimmer-1.5", "loaded_instances": []}
             ]
         }
         failed = MagicMock()
@@ -333,8 +333,8 @@ class TestGrammarTools(unittest.TestCase):
         mock_get.return_value.json.return_value = {
             "models": [
                 {
-                    "key": "thinkingmachines/inkling-2-mini",
-                    "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}],
+                    "key": "meta/muse-glimmer-1.5",
+                    "loaded_instances": [{"id": "meta/muse-glimmer-1.5"}],
                 }
             ]
         }
@@ -365,8 +365,8 @@ class TestGrammarTools(unittest.TestCase):
         mock_get.return_value.json.return_value = {
             "models": [
                 {
-                    "key": "thinkingmachines/inkling-2-mini",
-                    "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}],
+                    "key": "meta/muse-glimmer-1.5",
+                    "loaded_instances": [{"id": "meta/muse-glimmer-1.5"}],
                 }
             ]
         }
@@ -409,7 +409,7 @@ class TestEmptyPromptGuard(unittest.TestCase):
         # Sanity: a real prompt still reaches the cache-hit path (returns cached grammar).
         mock_get.return_value.json.return_value = {
             "models": [
-                {"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "x"}]}
+                {"key": "meta/muse-glimmer-1.5", "loaded_instances": [{"id": "x"}]}
             ]
         }
         # Pre-populate cache so generate_grammar returns the cached result without calling LM Studio.

@@ -87,6 +87,8 @@ move it to the Archive section at the bottom with a date and reason.
 
 ## Dependencies & External Services
 
+**[2026-12-23]** After uninstalling a model, LM Studio HTTP inventory may omit a still-resident instance. Check both `modelKey` and `identifier` in `lms ps --json` before retrying a memory-blocked load. An identifier alone can refer to the wrong weights.
+
 **[2026-06-20]** mflux caches model families separately — Generated-model weights use `~/.cache/huggingface/hub`, while downloaded LoRAs use `~/Library/Caches/mflux/loras`; inspect both when retiring a model family.
 **[2026-06-20]** Use LM Studio's native chat API for Gemma reasoning control — `/api/v1/chat` with `reasoning: "off"` suppresses reasoning output reliably; the OpenAI-compatible endpoint ignored `chat_template_kwargs.enable_thinking` for `google/gemma-4-26b-a4b-qat`.
 **[2026-06-20]** Explicitly load LM Studio models after image-memory handoff — just-in-time chat can race a recent unload and return “model has not started loading/has been unloaded”; query `/api/v1/models`, synchronously call `/api/v1/models/load`, and retry transient load cancellation before chat.

@@ -1,5 +1,5 @@
 import pytest
-from inkling_stream import completion
+from muse_stream import completion
 import json
 from pathlib import Path
 import src.grammar_generator as grammar_gen
