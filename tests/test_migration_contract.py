@@ -110,7 +110,12 @@ def test_existing_turbo_run_keeps_canvas_and_records_current_render_contract(mon
     assert image["seed"] == 321
 
 
-def test_visible_literal_punctuation_survives_grammar_cleaning_and_expansion(monkeypatch):
+@pytest.fixture
+def muse_alias(lms_ps):
+    lms_ps.return_value = lms_ps.snapshot("muse")
+
+
+def test_visible_literal_punctuation_survives_grammar_cleaning_and_expansion(monkeypatch, muse_alias):
     grammar = {"origin": ['Photograph of a sign reading "L’été \\#1 \\[OPEN\\]" in a #color# frame.'],
                "color": ["red", "blue", "green", "white", "black"]}
     inventory = Mock()
@@ -132,7 +137,7 @@ def test_visible_literal_punctuation_survives_grammar_cleaning_and_expansion(mon
 
 
 @pytest.mark.parametrize("literal", ["#1", r"\#1"])
-def test_repeated_quoted_user_text_is_escaped_only_once(monkeypatch, literal):
+def test_repeated_quoted_user_text_is_escaped_only_once(monkeypatch, literal, muse_alias):
     inventory = Mock()
     inventory.json.return_value = {"models": [{"key": "meta/muse-glimmer-1.5", "loaded_instances": [{"id": "muse"}]}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
@@ -161,7 +166,8 @@ def test_imported_caption_run_records_renderer_without_claiming_muse(monkeypatch
     assert "Generated: 0 / 0 images" in (output / "image_gallery.html").read_text()
 
 
-def test_muse_configuration_errors_are_not_retried(monkeypatch):
+def test_muse_configuration_errors_are_not_retried(monkeypatch, lms_ps):
+    lms_ps.return_value = lms_ps.snapshot()
     import requests
     inventory = Mock()
     inventory.json.return_value = {"models": [{"key": "meta/muse-glimmer-1.5", "loaded_instances": []}]}
@@ -190,7 +196,7 @@ def test_only_enhancement_exposes_tiling_controls():
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
-def test_cli_passes_canvas_and_server_to_muse_and_records_provenance(monkeypatch, tmp_path, dry_run):
+def test_cli_passes_canvas_and_server_to_muse_and_records_provenance(monkeypatch, tmp_path, dry_run, muse_alias):
     from click.testing import CliRunner
     from cli import main
     from types import SimpleNamespace
@@ -318,7 +324,7 @@ def test_checkpoint_requires_tokenizer_data_before_loading(monkeypatch, tmp_path
         generate_image("Cup", tmp_path / "image.png")
 
 
-def test_grammar_repairs_invalid_reply_once_and_revalidates_cache(monkeypatch, tmp_path):
+def test_grammar_repairs_invalid_reply_once_and_revalidates_cache(monkeypatch, tmp_path, muse_alias):
     from grammar_generator import hash_prompt
     monkeypatch.setattr("grammar_generator.CACHE_DIR", tmp_path)
     (tmp_path / f"{hash_prompt('Teapot')}.tracery.json").write_text('{"origin":["#missing#"]}')
@@ -370,7 +376,7 @@ def test_renderer_rejects_invalid_dimensions_before_loading(tmp_path):
         generate_image("A photograph", tmp_path / "image.png", width=520, height=512)
 
 
-def test_cached_grammar_is_specific_to_canvas_and_preserves_visible_quotes(monkeypatch, tmp_path):
+def test_cached_grammar_is_specific_to_canvas_and_preserves_visible_quotes(monkeypatch, tmp_path, lms_ps):
     grammar = {"origin": ['Studio photograph. A sign reads “L’été”. #detail#.'],
                "detail": ["Oak frame", "Pine frame", "Steel frame", "Copper frame", "Bronze frame"]}
     inventory = Mock()
@@ -389,7 +395,7 @@ def test_cached_grammar_is_specific_to_canvas_and_preserves_visible_quotes(monke
     assert "TARGET CANVAS: 768:1024" in post.call_args.kwargs["json"]["input"]
 
 
-def test_local_qwen_render_uses_turbo_sampling_and_saves_image(monkeypatch, tmp_path, turbo_checkpoint):
+def test_local_qwen_render_uses_turbo_sampling_and_saves_image(monkeypatch, tmp_path, turbo_checkpoint, lms_ps):
     import sys
     import weakref
     from types import SimpleNamespace
@@ -404,7 +410,12 @@ def test_local_qwen_render_uses_turbo_sampling_and_saves_image(monkeypatch, tmp_
     allocator_buffers = []
     monkeypatch.setitem(sys.modules, "mlx.core", SimpleNamespace(clear_cache=allocator_buffers.clear))
     monkeypatch.setattr("shutil.which", lambda name: "/usr/local/bin/lms")
-    monkeypatch.setattr("subprocess.run", lambda *a, **k: (events.append("unload") or SimpleNamespace(returncode=0)))
+    def run(command, **kwargs):
+        if command == ["lms", "ps", "--json"]:
+            return lms_ps.snapshot("muse")
+        events.append("unload")
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr("subprocess.run", run)
     class QwenTurbo:
         def __init__(self, **kwargs):
             assert events[-1] == "unload"
@@ -467,7 +478,7 @@ def test_local_qwen_render_uses_turbo_sampling_and_saves_image(monkeypatch, tmp_
     clear_enhancer_cache()
 
 
-def test_muse_generates_expandable_captions_with_low_reasoning(monkeypatch):
+def test_muse_generates_expandable_captions_with_low_reasoning(monkeypatch, lms_ps):
     grammar = {"origin": ["Studio photograph of a #subject#."],
                "subject": ["cup", "teapot", "vase", "bowl", "plate", "jug", "saucer"]}
     inventory = Mock()

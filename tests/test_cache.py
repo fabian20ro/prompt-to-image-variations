@@ -16,6 +16,17 @@ from src.grammar_generator import (
 from datetime import datetime
 from config import settings
 
+
+@pytest.fixture(autouse=True)
+def local_inventory(monkeypatch, lms_ps):
+    from unittest.mock import Mock
+
+    model = "meta/muse-glimmer-1.5"
+    response = Mock()
+    response.json.return_value = {"models": [{"key": model, "loaded_instances": [{"id": model}]}]}
+    monkeypatch.setattr("requests.get", Mock(return_value=response))
+
+
 def test_grammar_cache_lifecycle(tmp_path, monkeypatch):
     # Setup: mock CACHE_DIR to a temp directory
     mock_cache_dir = tmp_path / "grammars"
@@ -836,8 +847,7 @@ def test_generate_grammar_returns_cached_without_http_call(tmp_path, monkeypatch
     # Patch all HTTP paths so any call would immediately fail — proving they're NOT called
     with patch("src.grammar_generator.requests.post") as mock_post:
         mock_post.side_effect = AssertionError("generate_grammar should not call requests.post on cache hit")
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            result = generate_grammar(user_prompt=user_prompt, use_cache=True)
+        result = generate_grammar(user_prompt=user_prompt, use_cache=True)
 
     stored_raw = "```json\n" + grammar_content + "\n```"
     grammar_out, was_cached, raw_out = result
@@ -886,10 +896,9 @@ def test_generate_grammar_empty_cache_entry_is_miss_not_hit(tmp_path, monkeypatc
         mock_response.iter_lines.return_value = completion(fake_raw)
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            grammar_out, was_cached, raw_out = generate_grammar(
-                user_prompt=user_prompt, use_cache=True
-            )
+        grammar_out, was_cached, raw_out = generate_grammar(
+            user_prompt=user_prompt, use_cache=True
+        )
 
     # Empty entry is a MISS: exactly one fresh LM Studio call happened.
     mock_post.assert_called_once()
@@ -952,11 +961,10 @@ def test_generate_grammar_invalidates_cache_on_error(tmp_path, monkeypatch):
 
     with patch("src.grammar_generator.requests.post") as mock_post:
         mock_post.side_effect = Exception("simulated LM Studio error")
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            try:
-                generate_grammar(user_prompt=user_prompt, use_cache=True)
-            except Exception:
-                pass
+        try:
+            generate_grammar(user_prompt=user_prompt, use_cache=True)
+        except Exception:
+            pass
 
     # Assert: no grammar file was written for this failed hash
     assert not (mock_cache_dir / f"{prompt_hash}.tracery.json").exists()
@@ -1043,10 +1051,9 @@ def test_generate_grammar_skips_cache_when_use_cache_false(tmp_path, monkeypatch
         mock_response.iter_lines.return_value = completion(fake_raw)
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            grammar_out, was_cached, raw_out = generate_grammar(
-                user_prompt=user_prompt, use_cache=False
-            )
+        grammar_out, was_cached, raw_out = generate_grammar(
+            user_prompt=user_prompt, use_cache=False
+        )
 
     # The LLM call happened (mock verified via return value)
     assert not was_cached
@@ -1079,10 +1086,9 @@ def test_generate_grammar_passes_temperature_to_lm_studio(tmp_path, monkeypatch)
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            grammar_out, was_cached, raw_out = generate_grammar(
-                user_prompt=user_prompt, use_cache=True, temperature=0.35
-            )
+        grammar_out, was_cached, raw_out = generate_grammar(
+            user_prompt=user_prompt, use_cache=True, temperature=0.35
+        )
 
     # Verify the LM Studio call included the requested temperature
     _, kwargs = mock_post.call_args
@@ -1116,10 +1122,9 @@ def test_generate_grammar_cache_miss_happy_path(tmp_path, monkeypatch):
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            grammar_out, was_cached, raw_out = generate_grammar(
-                user_prompt=user_prompt, use_cache=True
-            )
+        grammar_out, was_cached, raw_out = generate_grammar(
+            user_prompt=user_prompt, use_cache=True
+        )
 
     # The LM Studio call happened exactly once — no cache hit shortcut taken
     mock_post.assert_called_once()
@@ -1173,9 +1178,8 @@ def test_generate_grammar_cache_miss_invalid_json_raises(tmp_path, monkeypatch):
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            with pytest.raises(ValueError, match="Invalid grammar after one repair"):
-                generate_grammar(user_prompt=user_prompt, use_cache=True)
+        with pytest.raises(ValueError, match="Invalid grammar after one repair"):
+            generate_grammar(user_prompt=user_prompt, use_cache=True)
 
     # No cache file should be left behind for a failed generation — the cache must remain clean
     assert not (mock_cache_dir / f"{prompt_hash}.tracery.json").exists()
@@ -1206,9 +1210,8 @@ def test_generate_grammar_valid_json_invalid_structure_raises(tmp_path, monkeypa
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            with pytest.raises(ValueError, match=r"Grammar must be a JSON object containing an \"origin\" rule"):
-                generate_grammar(user_prompt=user_prompt, use_cache=True)
+        with pytest.raises(ValueError, match=r"Grammar must be a JSON object containing an \"origin\" rule"):
+            generate_grammar(user_prompt=user_prompt, use_cache=True)
 
     # No cache files should be left behind after rejection — the pipeline stops before write
     assert not (mock_cache_dir / f"{prompt_hash}.tracery.json").exists()
@@ -1249,10 +1252,9 @@ def test_generate_grammar_forces_regeneration_when_use_cache_false(tmp_path, mon
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            grammar_out, was_cached, raw_out = generate_grammar(
-                user_prompt=user_prompt, use_cache=False
-            )
+        grammar_out, was_cached, raw_out = generate_grammar(
+            user_prompt=user_prompt, use_cache=False
+        )
 
     # The cache hit path must NOT have been taken — the LLM call MUST happen
     mock_post.assert_called_once()
@@ -1331,9 +1333,8 @@ def test_generate_grammar_raises_on_empty_output(tmp_path, monkeypatch):
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            with pytest.raises(ValueError, match="Invalid grammar after one repair"):
-                generate_grammar(user_prompt=user_prompt, use_cache=True)
+        with pytest.raises(ValueError, match="Invalid grammar after one repair"):
+            generate_grammar(user_prompt=user_prompt, use_cache=True)
 
     # No cache file should be written — the error must prevent caching
     assert not (mock_cache_dir / f"{prompt_hash}.tracery.json").exists()
@@ -1370,9 +1371,8 @@ def test_generate_grammar_propagates_http_error_without_caching(tmp_path, monkey
         )
         mock_post.return_value = mock_response
 
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            with pytest.raises(_requests.HTTPError, match="502"):
-                generate_grammar(user_prompt=user_prompt, use_cache=True)
+        with pytest.raises(_requests.HTTPError, match="502"):
+            generate_grammar(user_prompt=user_prompt, use_cache=True)
 
     # No cache files should be left behind — the error must prevent any writes
     assert not (mock_cache_dir / f"{prompt_hash}.tracery.json").exists()
@@ -1457,9 +1457,8 @@ def test_generate_grammar_propagates_non_json_response(tmp_path, monkeypatch):
         mock_response.raise_for_status = lambda: None
         mock_post.return_value = mock_response
 
-        with patch("src.grammar_generator.ensure_lm_model_loaded"):
-            with pytest.raises(ValueError, match="interrupted"):
-                generate_grammar(user_prompt=user_prompt, use_cache=True)
+        with pytest.raises(ValueError, match="interrupted"):
+            generate_grammar(user_prompt=user_prompt, use_cache=True)
 
     # No cache files should be left behind for a failed generation
     assert not (mock_cache_dir / f"{prompt_hash}.tracery.json").exists()

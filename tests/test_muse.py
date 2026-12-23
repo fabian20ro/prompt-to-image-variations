@@ -21,7 +21,7 @@ def inventory(*instances):
 
 
 @pytest.fixture
-def lm(tmp_path, monkeypatch):
+def lm(tmp_path, monkeypatch, lms_ps):
     monkeypatch.setattr("grammar_generator.CACHE_DIR", tmp_path)
     monkeypatch.setattr("grammar_generator.time.sleep", Mock())
     get, post = Mock(return_value=inventory(READY)), Mock()
@@ -30,7 +30,99 @@ def lm(tmp_path, monkeypatch):
     return get, post
 
 
-def test_timeout_without_confirmed_inventory_does_not_issue_second_load(lm):
+def test_stale_model_occupying_muse_id_blocks_load(lm, lms_ps):
+    get, post = lm
+    get.return_value = inventory()
+    lms_ps.return_value = lms_ps.snapshot({"modelKey": "obsolete", "identifier": MODEL})
+    with pytest.raises(ValueError, match="lms ps"):
+        ensure_lm_model_loaded(BASE)
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("http,cli", [
+    ([], ["manual"]),
+    ([READY], []),
+    ([READY], ["manual"]),
+    ([READY], [MODEL, "duplicate"]),
+    ([READY], [MODEL, MODEL]),
+])
+def test_mismatched_muse_inventory_prevents_load_or_chat(lm, lms_ps, http, cli):
+    get, post = lm
+    get.return_value = inventory(*http)
+    lms_ps.return_value = lms_ps.snapshot(*cli)
+    with pytest.raises(ValueError, match="lms ps"):
+        generate_grammar("Tea", use_cache=False)
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["missing", "timeout", "nonzero", "malformed", "shape", "fields"])
+def test_unavailable_cli_fails_closed(lm, lms_ps, failure):
+    import subprocess
+    _, post = lm
+    if failure in ("missing", "timeout", "nonzero"):
+        lms_ps.side_effect = {
+            "missing": FileNotFoundError(),
+            "timeout": subprocess.TimeoutExpired("lms", 10),
+            "nonzero": subprocess.CalledProcessError(1, "lms"),
+        }[failure]
+    else:
+        lms_ps.return_value.stdout = {"malformed": "!", "shape": "{}", "fields": "[{}]"}[failure]
+    with pytest.raises(ValueError, match="lms ps"):
+        ensure_lm_model_loaded(BASE)
+    post.assert_not_called()
+
+
+def test_load_success_without_confirmed_instance_cannot_trigger_chat(lm, lms_ps):
+    get, post = lm
+    get.return_value = inventory()
+    lms_ps.return_value = lms_ps.snapshot()
+    post.return_value.json.return_value = {"status": "loaded", "instance_id": "new"}
+    with pytest.raises(ValueError, match="confirm"):
+        generate_grammar("Tea", use_cache=False)
+    assert [call.args[0] for call in post.call_args_list] == ["http://localhost:1234/api/v1/models/load"]
+
+
+def test_failed_inventory_after_successful_load_never_reposts(lm, lms_ps):
+    get, post = lm
+    busy = requests.Response()
+    busy.status_code = 429
+    get.side_effect = [inventory(), requests.HTTPError(response=busy), inventory(), inventory()]
+    lms_ps.return_value = lms_ps.snapshot()
+    post.return_value.json.return_value = {"status": "loaded"}
+    with pytest.raises(requests.HTTPError):
+        ensure_lm_model_loaded(BASE)
+    post.assert_called_once()
+
+
+def test_repair_does_not_auto_load_disappeared_model(lm, lms_ps):
+    from muse_stream import completion
+    get, post = lm
+    get.side_effect = [inventory(READY), inventory()]
+    lms_ps.side_effect = [lms_ps.snapshot(MODEL), lms_ps.snapshot()]
+    post.return_value.iter_lines.return_value = completion("invalid grammar")
+    with pytest.raises(ValueError, match="instance"):
+        generate_grammar("Tea", use_cache=False)
+    post.assert_called_once()
+
+
+def test_remote_server_does_not_consult_local_processes(lm, lms_ps):
+    lms_ps.side_effect = AssertionError("Wrong LM Studio host")
+    assert ensure_lm_model_loaded("http://studio.example:1234/v1") == MODEL
+
+
+def test_busy_muse_is_not_evicted_to_change_context(lm, lms_ps):
+    get, post = lm
+    get.return_value = inventory({"id": MODEL, "config": {"context_length": 61696}})
+    lms_ps.return_value = lms_ps.snapshot({
+        "identifier": MODEL, "modelKey": MODEL, "status": "generating", "queued": 1,
+    })
+    with pytest.raises(ValueError, match="busy"):
+        ensure_lm_model_loaded(BASE)
+    post.assert_not_called()
+
+
+def test_timeout_without_confirmed_inventory_does_not_issue_second_load(lm, lms_ps):
+    lms_ps.return_value = lms_ps.snapshot()
     get, post = lm
     get.return_value = inventory()
     post.side_effect = requests.ReadTimeout()
@@ -40,10 +132,12 @@ def test_timeout_without_confirmed_inventory_does_not_issue_second_load(lm):
     assert get.call_count > 1
 
 
-def test_replace_wrong_context_only_after_confirming_unload(lm):
+def test_replace_wrong_context_only_after_confirming_unload(lm, lms_ps):
     get, post = lm
     large = {"id": "large", "config": {"context_length": 61696}}
-    get.side_effect = [inventory(large), inventory(large), inventory()]
+    get.side_effect = [inventory(large), inventory(large), inventory(), inventory(READY)]
+    lms_ps.side_effect = [lms_ps.snapshot("large"), lms_ps.snapshot("large"),
+                          lms_ps.snapshot(), lms_ps.snapshot(MODEL), lms_ps.snapshot("no-config")]
     def respond(url, **kwargs):
         if url.endswith("/load"):
             assert get.call_count == 3
@@ -60,11 +154,12 @@ def test_replace_wrong_context_only_after_confirming_unload(lm):
     post.assert_not_called()
 
 
-def test_concurrent_inventory_and_load_are_serialized(lm):
+def test_concurrent_inventory_and_load_are_serialized(lm, lms_ps):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
     get, post = lm
     started, release, loaded = Event(), Event(), Event()
+    lms_ps.side_effect = lambda *a, **k: lms_ps.snapshot(MODEL) if loaded.is_set() else lms_ps.snapshot()
     def check(*args, **kwargs):
         return inventory(READY) if loaded.is_set() else inventory()
     def load(*args, **kwargs):
@@ -164,7 +259,8 @@ def test_only_final_muse_message_reaches_raw_cache(lm, tmp_path):
         assert path.read_text() == grammar
 
 
-def test_completion_targets_loaded_instance_instead_of_triggering_auto_load(lm):
+def test_completion_targets_loaded_instance_instead_of_triggering_auto_load(lm, lms_ps):
+    lms_ps.return_value = lms_ps.snapshot("muse-session-2", {"modelKey": "other", "identifier": "untouched"})
     from muse_stream import completion
     get, post = lm
     get.return_value = inventory(READY | {"id": "muse-session-2"})
@@ -196,14 +292,16 @@ def test_isolated_worker_reports_progress_without_prompt(lm, tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("context", [0, "8192", "unknown"])
-def test_uncertain_context_never_triggers_unload(lm, context):
+def test_uncertain_context_never_triggers_unload(lm, context, lms_ps):
+    lms_ps.return_value = lms_ps.snapshot("manual")
     get, post = lm
     get.return_value = inventory({"id": "manual", "config": {"context_length": context}})
     assert ensure_lm_model_loaded(BASE) == "manual"
     post.assert_not_called()
 
 
-def test_ambiguous_load_checks_inventory_without_reposting(lm):
+def test_ambiguous_load_checks_inventory_without_reposting(lm, lms_ps):
+    lms_ps.side_effect = [lms_ps.snapshot(), lms_ps.snapshot(MODEL)]
     get, post = lm
     get.side_effect = [inventory(), inventory(READY)]
     post.side_effect = requests.ReadTimeout()

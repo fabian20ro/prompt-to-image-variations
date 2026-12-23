@@ -9,11 +9,13 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 from filelock import FileLock
 
 from config import settings, paths
+from lm_studio import verify_local_instances
 
 
 # Default LM Studio endpoint (from centralized config)
@@ -62,9 +64,15 @@ def _instances(root: str, timeout: float) -> list:
         raise ValueError(f"LM Studio model is not installed: {settings.lm_studio.model}")
     instances = model.get("loaded_instances")
     if not isinstance(instances, list) or len(instances) > 1 or any(
-        not isinstance(item, dict) or not item.get("id") for item in instances
+        not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"].strip()
+        for item in instances
     ):
         raise ValueError("Ambiguous Muse instances; check LM Studio before retrying")
+    if urlsplit(root).hostname in {"localhost", "127.0.0.1", "::1"}:
+        verify_local_instances(
+            settings.lm_studio.model, [item["id"] for item in instances],
+            replacing=any(_context(item) not in (None, LM_CONTEXT_LENGTH) for item in instances),
+        )
     return instances
 
 
@@ -98,9 +106,6 @@ def _ensure_loaded(root: str, timeout: float) -> str:
             )
             response.raise_for_status()
             result = response.json()
-            if result.get("status") == "loaded":
-                return result.get("instance_id") or settings.lm_studio.model
-            uncertain = ValueError("LM Studio did not confirm the Muse load")
         except requests.RequestException as exc:
             status = exc.response.status_code if exc.response is not None else None
             if isinstance(exc, (requests.ConnectionError, requests.Timeout)) or status in (408, 500, 502, 503, 504):
@@ -109,6 +114,14 @@ def _ensure_loaded(root: str, timeout: float) -> str:
                 raise
             if attempt == LM_LOAD_ATTEMPTS - 1:
                 raise
+        else:
+            if result.get("status") == "loaded":
+                # A verification error must never cause another load POST.
+                confirmed = _instances(root, timeout)
+                if confirmed and result.get("instance_id", confirmed[0]["id"]) == confirmed[0]["id"]:
+                    return confirmed[0]["id"]
+                raise ValueError("Could not confirm loaded Muse instance; check lms ps")
+            uncertain = ValueError("LM Studio did not confirm the Muse load")
         if attempt < LM_LOAD_ATTEMPTS - 1:
             time.sleep(2.0)
     if uncertain:
@@ -360,6 +373,10 @@ def generate_grammar(
     instance = ensure_lm_model_loaded(base_url)
     brief = f"TARGET CANVAS: {width}:{height}\n{user_prompt}"
     for attempt in range(2):
+        if attempt:
+            current = _instances(api_root, 180.0)
+            if not current or current[0]["id"] != instance:
+                raise ValueError("Muse instance changed before repair; check lms ps")
         raw_response = _stream_completion(api_root, instance, system_prompt, brief, temperature)
         grammar = clean_grammar_output(raw_response)
         try:

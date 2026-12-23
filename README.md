@@ -64,7 +64,9 @@ lms unload --all
 
 Image generation fails closed if the CLI is missing, times out, or cannot unload the models. Qwen-Image is released before SeedVR2; image models are released before Muse Glimmer 1.5.
 
-On a grammar cache miss, local workers serialize the LM Studio inventory check and load. A single Muse instance is reused if its context is 8192 tokens or unknown. A confirmed mismatch triggers a targeted unload before loading at 8192. Multiple instances stop generation: check `lms ps` and leave one. After a load timeout the app checks inventory again without resending the load in that request.
+On a grammar cache miss, workers serialize the LM Studio inventory check and load. For localhost, 127.0.0.1 and ::1, Studio compares the HTTP inventory with `lms ps --json` before loading or reusing Muse, after loading and before grammar repair. A matching instance with 8192 tokens or unknown context is reused. A different context requires an idle instance with no queued requests before replacement. A load timeout triggers inventory checks, not another load request.
+
+If the CLI is unavailable, inventories disagree or Muse has multiple instances, generation stops. Check both `modelKey` and `identifier` in `lms ps --json`: an uninstalled model may still hold the Muse identifier. Resolve the conflict in LM Studio before retrying. Remote servers use their own HTTP inventory only.
 
 Muse uses LM Studio’s native streaming chat with low reasoning and conversation storage disabled. Only the final message is used for grammar validation and caching. Generation Logs report fragment counts, not generated text. `PROMPT_GEN_LM_STUDIO_TIMEOUT` defaults to 600 seconds without useful text. Incoming lines also trigger a 30-minute check per attempt. A completed but invalid grammar gets one repair; interrupted streams and token-limit failures are never cached.
 

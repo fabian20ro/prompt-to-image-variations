@@ -1,4 +1,5 @@
 import unittest
+import pytest
 from muse_stream import completion
 import json
 import sys
@@ -96,6 +97,10 @@ class TestCache(unittest.TestCase):
 
 class TestGrammarTools(unittest.TestCase):
     """Tests for grammar utility functions."""
+
+    @pytest.fixture(autouse=True)
+    def cli_inventory(self, lms_ps):
+        self.ps = lms_ps
 
     def test_clean_grammar_output_empty(self):
         self.assertEqual(clean_grammar_output(""), "")
@@ -256,11 +261,12 @@ class TestGrammarTools(unittest.TestCase):
     @patch("grammar_generator.requests.get")
     @patch("grammar_generator.requests.post")
     def test_ensure_lm_model_loaded_waits_for_native_load(self, mock_post, mock_get):
-        mock_get.return_value.json.return_value = {
-            "models": [
-                {"key": "meta/muse-glimmer-1.5", "loaded_instances": []}
-            ]
-        }
+        model = "meta/muse-glimmer-1.5"
+        mock_get.return_value.json.side_effect = [
+            {"models": [{"key": model, "loaded_instances": []}]},
+            {"models": [{"key": model, "loaded_instances": [{"id": model}]}]},
+        ]
+        self.ps.side_effect = [self.ps.snapshot(), self.ps.snapshot(model)]
         mock_post.return_value.json.return_value = {"status": "loaded"}
 
         ensure_lm_model_loaded("http://localhost:1234/v1")
@@ -280,11 +286,12 @@ class TestGrammarTools(unittest.TestCase):
     ):
         import requests
 
-        mock_get.return_value.json.return_value = {
-            "models": [
-                {"key": "meta/muse-glimmer-1.5", "loaded_instances": []}
-            ]
-        }
+        model = "meta/muse-glimmer-1.5"
+        empty = {"models": [{"key": model, "loaded_instances": []}]}
+        mock_get.return_value.json.side_effect = [
+            empty, empty, {"models": [{"key": model, "loaded_instances": [{"id": model}]}]},
+        ]
+        self.ps.side_effect = [self.ps.snapshot(), self.ps.snapshot(), self.ps.snapshot(model)]
         failed = MagicMock()
         error_response = requests.Response()
         error_response.status_code = 409
