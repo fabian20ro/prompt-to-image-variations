@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, FileResponse
 from sse_starlette.sse import EventSourceResponse
 
 from .app import get_queue_manager, get_worker, get_shutdown_event
+from .pwa import router as pwa_router
 from .models import (
     BulkImages,
     BulkCollections,
@@ -65,6 +66,7 @@ def get_gallery_service() -> GalleryService:
 
 
 router = APIRouter()
+router.include_router(pwa_router)
 
 
 # ----------------------------------------------------------------------------

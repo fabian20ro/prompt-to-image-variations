@@ -22,6 +22,30 @@ def studio(tmp_path, monkeypatch):
         yield client, queue, paths
 
 
+def test_studio_install_manifest_and_png_icons(studio):
+    from io import BytesIO
+    from PIL import Image
+
+    client, _, _ = studio
+    page = client.get("/index").text
+    assert 'rel="manifest" href="/manifest.webmanifest"' in page
+    assert 'href="/studio-180.png"' in page
+    response = client.get("/manifest.webmanifest")
+    assert response.headers["content-type"] == "application/manifest+json"
+    manifest = response.json()
+    assert manifest["start_url"] == "/index"
+    assert manifest["display"] == "standalone"
+    icons = {icon["sizes"]: icon["src"] for icon in manifest["icons"]}
+    icons["180x180"] = "/studio-180.png"
+    for size in (180, 192, 512):
+        response = client.get(icons[f"{size}x{size}"])
+        assert response.headers["content-type"] == "image/png"
+        with Image.open(BytesIO(response.content)) as icon:
+            assert icon.size == (size, size)
+            icon.verify()
+    assert client.get("/studio-99999.png").status_code == 404
+
+
 def test_gallery_favorite_survives_app_restart_and_can_be_removed(studio):
     client, _, paths = studio
     run = paths.prompts_dir / "20261219_111111_batch"

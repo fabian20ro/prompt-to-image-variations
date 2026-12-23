@@ -18,6 +18,19 @@ STUDIO_FAVICON = (
 )
 
 
+STUDIO_PWA = """
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/studio-180.png">
+  <meta name="apple-mobile-web-app-title" content="Studio">
+  <meta name="theme-color" content="#101416">
+  <script>
+    if (window.isSecureContext && location.protocol !== 'file:' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/studio-sw.js').catch(error => console.warn('Studio offline page unavailable', error));
+    }
+  </script>
+"""
+
+
 class LogPanel:
     """Log panel component for displaying generation logs."""
 
