@@ -4,7 +4,7 @@ import json
 from unittest.mock import Mock
 import pytest
 
-from inkling_stream import completion
+from muse_stream import completion
 from grammar_generator import generate_grammar
 from tracery_runner import run_tracery
 
@@ -114,7 +114,7 @@ def test_visible_literal_punctuation_survives_grammar_cleaning_and_expansion(mon
     grammar = {"origin": ['Photograph of a sign reading "L’été \\#1 \\[OPEN\\]" in a #color# frame.'],
                "color": ["red", "blue", "green", "white", "black"]}
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "inkling"}]}]}
+    inventory.json.return_value = {"models": [{"key": "meta/muse-glimmer-1.5", "loaded_instances": [{"id": "muse"}]}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     reply = Mock()
     reply.iter_lines.return_value = completion("Here is the grammar:\n" + json.dumps(grammar, ensure_ascii=False))
@@ -134,7 +134,7 @@ def test_visible_literal_punctuation_survives_grammar_cleaning_and_expansion(mon
 @pytest.mark.parametrize("literal", ["#1", r"\#1"])
 def test_repeated_quoted_user_text_is_escaped_only_once(monkeypatch, literal):
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "inkling"}]}]}
+    inventory.json.return_value = {"models": [{"key": "meta/muse-glimmer-1.5", "loaded_instances": [{"id": "muse"}]}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     reply = Mock()
     reply.iter_lines.return_value = completion(json.dumps({
@@ -146,7 +146,7 @@ def test_repeated_quoted_user_text_is_escaped_only_once(monkeypatch, literal):
     assert all('"#1"' in sample for sample in run_tracery(grammar, 7))
 
 
-def test_imported_caption_run_records_renderer_without_claiming_inkling(monkeypatch, tmp_path):
+def test_imported_caption_run_records_renderer_without_claiming_muse(monkeypatch, tmp_path):
     from pipeline import PipelineExecutor
     from types import SimpleNamespace
     monkeypatch.setattr("pipeline.paths", SimpleNamespace(generated_dir=tmp_path))
@@ -161,10 +161,10 @@ def test_imported_caption_run_records_renderer_without_claiming_inkling(monkeypa
     assert "Generated: 0 / 0 images" in (output / "image_gallery.html").read_text()
 
 
-def test_inkling_configuration_errors_are_not_retried(monkeypatch):
+def test_muse_configuration_errors_are_not_retried(monkeypatch):
     import requests
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": []}]}
+    inventory.json.return_value = {"models": [{"key": "meta/muse-glimmer-1.5", "loaded_instances": []}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     response = requests.Response()
     response.status_code = 400
@@ -190,14 +190,14 @@ def test_only_enhancement_exposes_tiling_controls():
 
 
 @pytest.mark.parametrize("dry_run", [False, True])
-def test_cli_passes_canvas_and_server_to_inkling_and_records_provenance(monkeypatch, tmp_path, dry_run):
+def test_cli_passes_canvas_and_server_to_muse_and_records_provenance(monkeypatch, tmp_path, dry_run):
     from click.testing import CliRunner
     from cli import main
     from types import SimpleNamespace
     monkeypatch.setattr("pipeline.paths", SimpleNamespace(generated_dir=tmp_path))
     grammar = {"origin": ["Photograph of a #color# cup."], "color": ["red", "blue", "green", "white", "black"]}
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "inkling"}]}]}
+    inventory.json.return_value = {"models": [{"key": "meta/muse-glimmer-1.5", "loaded_instances": [{"id": "muse"}]}]}
     get = Mock(return_value=inventory)
     monkeypatch.setattr("requests.get", get)
     response = Mock()
@@ -212,11 +212,11 @@ def test_cli_passes_canvas_and_server_to_inkling_and_records_provenance(monkeypa
         args.append("--dry-run")
     result = CliRunner().invoke(main, args)
     assert result.exit_code == 0, result.output
-    assert post.call_args.args[0] == "http://localhost:9999/v1/completions"
-    assert "TARGET CANVAS: 1024:768" in post.call_args.kwargs["json"]["prompt"]
+    assert post.call_args.args[0] == "http://localhost:9999/api/v1/chat"
+    assert "TARGET CANVAS: 1024:768" in post.call_args.kwargs["json"]["input"]
     if not dry_run:
         meta = json.loads((tmp_path / "run" / "image.metaprompt.json").read_text())
-        assert meta["prompt_model"] == "thinkingmachines/inkling-2-mini"
+        assert meta["prompt_model"] == "meta/muse-glimmer-1.5"
         assert meta["prompt_schema"] == "qwen-image-2.1-turbo-caption-v1"
         image = meta["image_generation"]
         assert (image["width"], image["height"]) == (1024, 768)
@@ -323,7 +323,7 @@ def test_grammar_repairs_invalid_reply_once_and_revalidates_cache(monkeypatch, t
     monkeypatch.setattr("grammar_generator.CACHE_DIR", tmp_path)
     (tmp_path / f"{hash_prompt('Teapot')}.tracery.json").write_text('{"origin":["#missing#"]}')
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "inkling"}]}]}
+    inventory.json.return_value = {"models": [{"key": "meta/muse-glimmer-1.5", "loaded_instances": [{"id": "muse"}]}]}
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
     valid = {"origin": ["Photograph of a #color# teapot."], "color": ["red", "blue", "green", "white", "black"]}
     replies = []
@@ -338,8 +338,8 @@ def test_grammar_repairs_invalid_reply_once_and_revalidates_cache(monkeypatch, t
     assert not cached
     assert run_tracery(result, 1)[0].startswith("Photograph of a ")
     assert post.call_count == 2
-    assert "Repair" in post.call_args.kwargs["json"]["prompt"]
-    assert rejected_caption not in post.call_args.kwargs["json"]["prompt"]
+    assert "Repair" in post.call_args.kwargs["json"]["input"]
+    assert rejected_caption not in post.call_args.kwargs["json"]["input"]
     assert generate_grammar("Teapot")[1]
 
 
@@ -374,7 +374,7 @@ def test_cached_grammar_is_specific_to_canvas_and_preserves_visible_quotes(monke
     grammar = {"origin": ['Studio photograph. A sign reads “L’été”. #detail#.'],
                "detail": ["Oak frame", "Pine frame", "Steel frame", "Copper frame", "Bronze frame"]}
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}]}]}
+    inventory.json.return_value = {"models": [{"key": "meta/muse-glimmer-1.5", "loaded_instances": [{"id": "meta/muse-glimmer-1.5"}]}]}
     reply = Mock()
     reply.iter_lines.return_value = completion(json.dumps(grammar))
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
@@ -386,7 +386,7 @@ def test_cached_grammar_is_specific_to_canvas_and_preserves_visible_quotes(monke
     assert '“L’été”' in run_tracery(first, 1)[0]
     assert generate_grammar("A sign", width=1024, height=768)[1]
     assert not generate_grammar("A sign", width=768, height=1024)[1]
-    assert "TARGET CANVAS: 768:1024" in post.call_args.kwargs["json"]["prompt"]
+    assert "TARGET CANVAS: 768:1024" in post.call_args.kwargs["json"]["input"]
 
 
 def test_local_qwen_render_uses_turbo_sampling_and_saves_image(monkeypatch, tmp_path, turbo_checkpoint):
@@ -453,9 +453,9 @@ def test_local_qwen_render_uses_turbo_sampling_and_saves_image(monkeypatch, tmp_
     assert PipelineExecutor().generate_single_image("run", 1, 1).success
     assert json.loads((run / "image_1_1.generation.json").read_text())["seed"] == 103
     def inventory(*args, **kwargs):
-        assert all(ref() is None for ref in models), "Release image models before Inkling 2 Mini"
+        assert all(ref() is None for ref in models), "Release image models before Muse Glimmer 1.5"
         response = Mock()
-        response.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini", "loaded_instances": [{"id": "inkling"}]}]}
+        response.json.return_value = {"models": [{"key": "meta/muse-glimmer-1.5", "loaded_instances": [{"id": "muse"}]}]}
         return response
     monkeypatch.setattr("requests.get", inventory)
     response = Mock()
@@ -467,12 +467,12 @@ def test_local_qwen_render_uses_turbo_sampling_and_saves_image(monkeypatch, tmp_
     clear_enhancer_cache()
 
 
-def test_inkling_generates_expandable_captions_without_reasoning(monkeypatch):
+def test_muse_generates_expandable_captions_with_low_reasoning(monkeypatch):
     grammar = {"origin": ["Studio photograph of a #subject#."],
                "subject": ["cup", "teapot", "vase", "bowl", "plate", "jug", "saucer"]}
     inventory = Mock()
-    inventory.json.return_value = {"models": [{"key": "thinkingmachines/inkling-2-mini",
-                                               "loaded_instances": [{"id": "thinkingmachines/inkling-2-mini"}]}]}
+    inventory.json.return_value = {"models": [{"key": "meta/muse-glimmer-1.5",
+                                               "loaded_instances": [{"id": "meta/muse-glimmer-1.5"}]}]}
     reply = Mock()
     reply.iter_lines.return_value = completion(json.dumps(grammar))
     monkeypatch.setattr("requests.get", Mock(return_value=inventory))
@@ -483,8 +483,8 @@ def test_inkling_generates_expandable_captions_without_reasoning(monkeypatch):
 
     assert not cached
     assert all(text.startswith("Studio photograph of a ") for text in run_tracery(result, 7))
-    assert post.call_args.kwargs["json"]["model"] == "thinkingmachines/inkling-2-mini"
-    assert post.call_args.kwargs["json"]["prompt"].endswith("<|message_model|><|content_text|>")
+    assert post.call_args.kwargs["json"]["model"] == "meta/muse-glimmer-1.5"
+    assert post.call_args.kwargs["json"]["reasoning"] == "low"
 
 
 @pytest.mark.parametrize("direct", [True, False])

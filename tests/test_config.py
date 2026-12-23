@@ -20,7 +20,7 @@ class TestConfig:
         assert settings.image_generation.default_width == 864
         assert settings.image_generation.default_height == 1152
         assert settings.image_generation.seed == 0
-        assert settings.lm_studio.model == "thinkingmachines/inkling-2-mini"
+        assert settings.lm_studio.model == "meta/muse-glimmer-1.5"
         assert settings.image_generation.model_path.name == "qwen-image-2.1-turbo-q4"
         assert settings.server.sse_queue_size == 100
         assert settings.enhancement.default_softness == 0.5
@@ -109,7 +109,7 @@ class TestConfig:
         from config import _default_model_path
 
         settings = Settings()
-        assert settings.lm_studio.model == "thinkingmachines/inkling-2-mini"
+        assert settings.lm_studio.model == "meta/muse-glimmer-1.5"
         assert settings.image_generation.model_path == _default_model_path()
 
     def test_immutable_config(self):

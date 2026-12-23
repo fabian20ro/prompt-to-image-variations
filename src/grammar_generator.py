@@ -25,6 +25,7 @@ PROMPT_SCHEMA_VERSION = "qwen-image-2.1-turbo-caption-v1"
 LM_CONTEXT_LENGTH = 8192
 LM_LOAD_ATTEMPTS = 3
 MAX_STREAM_SECONDS = 1800
+MAX_OUTPUT_TOKENS = 4096
 logger = logging.getLogger(__name__)
 
 
@@ -48,7 +49,7 @@ def ensure_lm_model_loaded(base_url: str, timeout: float = 180.0) -> str:
     clear_enhancer_cache()
     root = _api_root(base_url)
     # CLI and queue workers can otherwise both observe an empty inventory.
-    with FileLock(Path(tempfile.gettempdir()) / "prompt-gen-inkling-load.lock", timeout=timeout):
+    with FileLock(Path(tempfile.gettempdir()) / "prompt-gen-lm-load.lock", timeout=timeout):
         return _ensure_loaded(root, timeout)
 
 
@@ -63,7 +64,7 @@ def _instances(root: str, timeout: float) -> list:
     if not isinstance(instances, list) or len(instances) > 1 or any(
         not isinstance(item, dict) or not item.get("id") for item in instances
     ):
-        raise ValueError("Ambiguous Inkling instances; check LM Studio before retrying")
+        raise ValueError("Ambiguous Muse instances; check LM Studio before retrying")
     return instances
 
 
@@ -99,7 +100,7 @@ def _ensure_loaded(root: str, timeout: float) -> str:
             result = response.json()
             if result.get("status") == "loaded":
                 return result.get("instance_id") or settings.lm_studio.model
-            uncertain = ValueError("LM Studio did not confirm the Inkling load")
+            uncertain = ValueError("LM Studio did not confirm the Muse load")
         except requests.RequestException as exc:
             status = exc.response.status_code if exc.response is not None else None
             if isinstance(exc, (requests.ConnectionError, requests.Timeout)) or status in (408, 500, 502, 503, 504):
@@ -237,65 +238,79 @@ def get_cached_metadata(prompt_hash: str) -> dict | None:
     return None
 
 
-def _completion_text(data: bytes) -> str:
-    invalid = "Inkling returned an invalid completion event"
+def _chat_event(data: bytes) -> dict:
+    invalid = "Muse returned an invalid chat event"
     try:
         event = json.loads(data)
     except ValueError:
         raise ValueError(invalid) from None
     if not isinstance(event, dict):
         raise ValueError(invalid)
-    if "error" in event:
-        raise ValueError("Inkling server error during completion")
-    choices = event.get("choices")
-    if choices == [] and "usage" in event:
-        return ""
-    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+    if "error" in event or event.get("type") == "error":
+        raise ValueError("Muse server error during chat")
+    if not isinstance(event.get("type"), str):
         raise ValueError(invalid)
-    choice = choices[0]
-    if choice.get("finish_reason") == "length":
-        raise ValueError("Inkling reached the token limit")
-    if choice.get("finish_reason") == "stop" and "text" not in choice:
-        return ""
-    if not isinstance(choice.get("text"), str) or choice.get("finish_reason") not in (None, "stop"):
-        raise ValueError(invalid)
-    return choice["text"]
+    return event
 
 
-def _stream_completion(root: str, instance: str, prompt: str, temperature: float) -> str:
+def _final_message(event: dict) -> str:
+    result = event.get("result")
+    if not isinstance(result, dict) or not isinstance(result.get("output"), list):
+        raise ValueError("Muse returned an invalid chat result")
+    stats = result.get("stats", {})
+    if not isinstance(stats, dict) or not isinstance(stats.get("total_output_tokens"), int):
+        raise ValueError("Muse returned invalid chat statistics")
+    if stats["total_output_tokens"] >= MAX_OUTPUT_TOKENS:
+        raise ValueError("Muse reached the token limit")
+    for item in reversed(result["output"]):
+        if not isinstance(item, dict):
+            raise ValueError("Muse returned an invalid output item")
+        if item.get("type") == "message":
+            if not isinstance(item.get("content"), str):
+                raise ValueError("Muse returned an invalid message")
+            return item["content"].strip()
+    raise ValueError("Muse finished without a message")
+
+
+def _stream_completion(root: str, instance: str, system_prompt: str, brief: str, temperature: float) -> str:
     payload = {
-        "model": instance, "prompt": prompt,
-        "temperature": temperature, "max_tokens": 4096, "stream": True,
-        "stop": ["<|end_message|>", "<|content_model_end_sampling|>"],
+        "model": instance, "system_prompt": system_prompt, "input": brief,
+        "temperature": temperature, "max_output_tokens": MAX_OUTPUT_TOKENS,
+        "stream": True, "reasoning": "low", "store": False,
     }
     idle = settings.lm_studio.timeout
     started = last_text = time.monotonic()
-    response = requests.post(f"{root}/v1/completions", json=payload, stream=True, timeout=(10, idle))
+    response = requests.post(f"{root}/api/v1/chat", json=payload, stream=True, timeout=(10, idle))
     try:
         response.raise_for_status()
-        parts = []
+        fragments = 0
         for line in response.iter_lines():
             now = time.monotonic()
             if now - started >= MAX_STREAM_SECONDS:
-                raise TimeoutError(f"Inkling stream exceeded {MAX_STREAM_SECONDS}s")
+                raise TimeoutError(f"Muse stream exceeded {MAX_STREAM_SECONDS}s")
             if now - last_text >= idle:
-                raise TimeoutError(f"No Inkling text for {idle:g}s")
+                raise TimeoutError(f"No Muse text for {idle:g}s")
             if line.startswith(b"event:") and line[6:].strip() == b"error":
-                raise ValueError("Inkling server error during completion")
+                raise ValueError("Muse server error during completion")
             if not line.startswith(b"data:"):
                 continue
-            data = line[5:].strip()
-            if data == b"[DONE]":
-                print(f"Inkling: stream complete ({len(parts)} text fragments)", file=sys.stderr, flush=True)
-                return "".join(parts).strip()
-            text = _completion_text(data)
+            event = _chat_event(line[5:].strip())
+            if event["type"] == "chat.end":
+                message = _final_message(event)
+                print(f"Muse: stream complete ({fragments} text fragments)", file=sys.stderr, flush=True)
+                return message
+            if event["type"] != "message.delta":
+                continue
+            text = event.get("content")
+            if not isinstance(text, str):
+                raise ValueError("Muse returned an invalid text fragment")
             if text.strip():
                 last_text = now
             if text:
-                parts.append(text)
-                if len(parts) % 100 == 0:
-                    print(f"Inkling: received {len(parts)} text fragments", file=sys.stderr, flush=True)
-        raise ValueError("Inkling stream interrupted before [DONE]")
+                fragments += 1
+                if fragments % 100 == 0:
+                    print(f"Muse: received {fragments} text fragments", file=sys.stderr, flush=True)
+        raise ValueError("Muse stream interrupted before chat.end")
     finally:
         response.close()
 
@@ -345,13 +360,7 @@ def generate_grammar(
     instance = ensure_lm_model_loaded(base_url)
     brief = f"TARGET CANVAS: {width}:{height}\n{user_prompt}"
     for attempt in range(2):
-        prompt = (
-            f"<|message_system|><|content_text|>{system_prompt}<|end_message|>"
-            "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|>"
-            f"<|message_user|><|content_text|>{brief}<|end_message|>"
-            "<|message_model|><|content_text|>"
-        )
-        raw_response = _stream_completion(api_root, instance, prompt, temperature)
+        raw_response = _stream_completion(api_root, instance, system_prompt, brief, temperature)
         grammar = clean_grammar_output(raw_response)
         try:
             parsed = json.loads(grammar)
@@ -381,7 +390,7 @@ def generate_grammar(
         except ValueError as exc:
             if attempt:
                 raise ValueError(f"Invalid grammar after one repair: {exc}") from exc
-            logger.warning("Repairing rejected Inkling grammar")
+            logger.warning("Repairing rejected Muse grammar")
             brief = (
                 f"TARGET CANVAS: {width}:{height}\n{user_prompt}\n"
                 f"Repair the previous attempt by generating a new grammar. Validation error: {str(exc)[:500]}\n"

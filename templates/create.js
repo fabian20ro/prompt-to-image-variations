@@ -154,8 +154,8 @@ modes.onclick = event => {
   selectButton(modes, event.target);
   document.querySelector('#hint').textContent = {
     direct: 'Render the exact text with Qwen Turbo. No prompt expansion.',
-    variations: 'Inkling expands your idea into prompts. Review them first or render automatically.',
-    grammar: 'Preview three samples from a Tracery grammar without loading Inkling.'
+    variations: 'Muse Glimmer 1.5 expands your idea into prompts. Review them first or render automatically.',
+    grammar: 'Preview three samples from a Tracery grammar without loading Muse Glimmer 1.5.'
   }[mode];
   updateAction();
 };
