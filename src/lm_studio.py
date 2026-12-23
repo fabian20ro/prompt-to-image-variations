@@ -1,11 +1,39 @@
 """LM Studio process lifecycle helpers."""
 
+import json
 import logging
 import shutil
 import subprocess
 import time
 
 logger = logging.getLogger(__name__)
+
+
+def verify_local_instances(model: str, identifiers: list[str], *, replacing: bool) -> None:
+    """A removed model can still own the requested identifier in the CLI."""
+    try:
+        result = subprocess.run(["lms", "ps", "--json"], capture_output=True, text=True,
+                                timeout=10, check=True)
+        rows = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise ValueError("Cannot verify LM Studio; check that lms ps --json works") from exc
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict) or any(
+            not isinstance(row.get(key), str) or not row[key].strip()
+            for key in ("identifier", "modelKey")
+        ) for row in rows
+    ):
+        raise ValueError("Invalid model inventory from lms ps --json")
+    loaded = []
+    for row in rows:
+        if row["identifier"] in {model, *identifiers} and row["modelKey"] != model:
+            raise ValueError("Model identifier already occupied; check lms ps before retrying")
+        if row["modelKey"] == model:
+            if replacing and (row.get("status") != "idle" or row.get("queued") != 0):
+                raise ValueError("Muse may be busy; check lms ps before changing context")
+            loaded.append(row["identifier"])
+    if loaded != identifiers:
+        raise ValueError("LM Studio inventories disagree; check lms ps before retrying")
 
 
 class LMStudioUnloadError(RuntimeError):

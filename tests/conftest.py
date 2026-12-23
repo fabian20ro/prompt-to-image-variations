@@ -12,6 +12,31 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 
 @pytest.fixture
+def lms_ps(monkeypatch):
+    """Supply independent CLI inventory snapshots for the local LM Studio."""
+    import subprocess
+    from unittest.mock import Mock
+
+    def snapshot(*ids):
+        return subprocess.CompletedProcess(["lms", "ps", "--json"], 0, json.dumps([
+            {"modelKey": "meta/muse-glimmer-1.5", "identifier": identifier, "status": "idle", "queued": 0}
+            if isinstance(identifier, str) else identifier for identifier in ids
+        ]))
+
+    ps = Mock(return_value=snapshot("meta/muse-glimmer-1.5"))
+    ps.snapshot = snapshot
+    original = subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command == ["lms", "ps", "--json"]:
+            return ps(command, *args, **kwargs)
+        return original(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return ps
+
+
+@pytest.fixture
 def temp_dir():
     """Create a temporary directory for testing."""
     with tempfile.TemporaryDirectory() as tmpdir:

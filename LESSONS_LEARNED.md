@@ -31,6 +31,8 @@ move it to the Archive section at the bottom with a date and reason.
 
 ## Code Patterns & Pitfalls
 
+- **2026-12-23 — Post-load verification:** Keep inventory GET failures outside the load POST retry handler. A simulated HTTP 429 on the confirmation GET otherwise resubmitted a successful load.
+
 - **2026-12-20 — Inkling load timeout:** A missing HTTP response does not imply a failed load. Recheck inventory under the same cross-process lock; repeating the POST can create another instance. Target the returned instance ID for completions.
 
 **[2026-12-20] Preserve selected page boundaries on refresh** — A new image can push the last selected result past the first 40 even before Load more is used. Refill through the previous last item and reconcile selection by run, filename and version, not grid position.
